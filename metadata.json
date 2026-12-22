@@ -1,0 +1,6 @@
+{
+  "name": "FasoGros",
+  "description": "Marketplace B2B/B2C du Burkina Faso : achats en gros, achats groupés, devis express RFQ et paiement sécurisé Escrow Mobile Money.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

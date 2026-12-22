@@ -1,0 +1,896 @@
+import express, { Response } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import path from 'path';
+import fs from 'fs';
+import multer from 'multer';
+import sharp from 'sharp';
+import { pool } from './db';
+import {
+  AuthRequest,
+  UserRole,
+  isFounderPhone,
+  isSafeHttpUrl,
+  normalizePhone,
+  optionalAuth,
+  requireAuth,
+  signToken,
+} from './middleware';
+import { adminRouter } from './routes/admin';
+import { paymentsRouter } from './routes/payments';
+
+dotenv.config();
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+const ALLOWED_CITIES = [
+  'Ouagadougou',
+  'Bobo-Dioulasso',
+  'Koudougou',
+  'Banfora',
+  'Ouahigouya',
+  'Autre',
+];
+
+const REGISTER_ROLES: UserRole[] = ['individual', 'merchant', 'wholesaler'];
+const FREE_LISTING_LIMITS: Record<string, number> = {
+  individual: 3,
+  merchant: 10,
+  wholesaler: 5,
+};
+const COMMISSION_RATE = 0.03;
+
+// Sécurité HTTP & Rate Limiting
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+  })
+);
+
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Origine CORS refusée'));
+      }
+    },
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '2mb' }));
+
+// Dossier d'uploads statique confiné et sécurisé
+const UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', dotfiles: 'deny' }));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    cb(null, allowed.includes(file.mimetype));
+  },
+});
+
+function generatePin(): string {
+  return String(crypto.randomInt(1000, 10000));
+}
+
+function publicUser(row: Record<string, unknown>) {
+  const phone = String(row.phone || '');
+  return {
+    id: row.id,
+    full_name: row.full_name,
+    phone,
+    city: row.city,
+    role: row.role,
+    is_verified: Boolean(row.is_verified),
+    is_super_admin: row.role === 'super_admin' || isFounderPhone(phone),
+    subscription_tier: row.subscription_tier,
+    subscription_expires_at: row.subscription_expires_at,
+    rfq_credits: Number(row.rfq_credits || 0),
+    wallet_balance: Number(row.wallet_balance || 0),
+    created_at: row.created_at,
+  };
+}
+
+// Routes modulaires
+app.use('/api/admin', adminRouter);
+app.use('/api/payments', paymentsRouter);
+
+// Health check
+app.get('/api/health', async (_req, res: Response) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ status: 'ok', database: 'connected', env: process.env.NODE_ENV || 'production' });
+  } catch (err) {
+    console.error('Health check failed:', err);
+    res.status(503).json({ status: 'error', database: 'disconnected' });
+  }
+});
+
+// Upload image produit optimisé (compression WebP + UUID + confinement chemin)
+app.post(
+  '/api/uploads/product-image',
+  requireAuth,
+  upload.single('image'),
+  async (req: AuthRequest, res: Response) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Fichier image JPEG/PNG/WebP requis (max 5 Mo).' });
+      return;
+    }
+    try {
+      const filename = `${crypto.randomUUID()}.webp`;
+      const targetPath = path.resolve(UPLOADS_DIR, filename);
+      if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Chemin invalide.' });
+        return;
+      }
+      await sharp(req.file.buffer)
+        .rotate()
+        .resize({ width: 1080, height: 1080, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 80 })
+        .toFile(targetPath);
+
+      const base = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+      res.status(201).json({ image_url: `${base}/uploads/${filename}` });
+    } catch (err) {
+      console.error('Image upload error:', err);
+      res.status(500).json({ error: 'Impossible de traiter l’image.' });
+    }
+  }
+);
+
+// ====================================================================
+// AUTHENTIFICATION & CONFORMITÉ GOOGLE PLAY
+// ====================================================================
+app.post('/api/auth/register', async (req, res: Response) => {
+  const { full_name, phone, password, city, role } = req.body;
+  const cleanPhone = normalizePhone(String(phone || ''));
+  if (!full_name || cleanPhone.length < 8 || !password || String(password).length < 6) {
+    res.status(400).json({ error: 'Nom, téléphone valide et mot de passe (min 6 caractères) requis.' });
+    return;
+  }
+  if (!ALLOWED_CITIES.includes(city)) {
+    res.status(400).json({ error: 'Ville non reconnue.' });
+    return;
+  }
+  if (!REGISTER_ROLES.includes(role)) {
+    res.status(400).json({ error: 'Choisissez un profil : individual, merchant ou wholesaler.' });
+    return;
+  }
+
+  const assignedRole: UserRole = isFounderPhone(cleanPhone) ? 'super_admin' : role;
+  const initialCredits = assignedRole === 'wholesaler' ? 2 : 0;
+
+  try {
+    const hash = await bcrypt.hash(String(password), 12);
+    const result = await pool.query(
+      `INSERT INTO users (full_name, phone, password_hash, city, role, is_verified, subscription_tier, rfq_credits)
+       VALUES ($1, $2, $3, $4, $5, FALSE, 'free', $6)
+       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at`,
+      [String(full_name).trim(), cleanPhone, hash, city, assignedRole, initialCredits]
+    );
+    const user = result.rows[0];
+    const token = signToken({ userId: user.id, role: user.role, phone: user.phone });
+    res.status(201).json({ token, user: publicUser(user) });
+  } catch (err: unknown) {
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '23505') {
+      res.status(409).json({ error: 'Ce numéro de téléphone est déjà inscrit.' });
+      return;
+    }
+    console.error('Register error:', err);
+    res.status(500).json({ error: 'Erreur lors de la création du compte.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res: Response) => {
+  const cleanPhone = normalizePhone(String(req.body.phone || ''));
+  const password = String(req.body.password || '');
+  if (!cleanPhone || !password) {
+    res.status(400).json({ error: 'Numéro et mot de passe requis.' });
+    return;
+  }
+  try {
+    const result = await pool.query(
+      `SELECT id, full_name, phone, password_hash, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at
+       FROM users WHERE phone = $1`,
+      [cleanPhone]
+    );
+    if (result.rows.length === 0) {
+      res.status(401).json({ error: 'Identifiants incorrects.' });
+      return;
+    }
+    const user = result.rows[0];
+    const valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid) {
+      res.status(401).json({ error: 'Identifiants incorrects.' });
+      return;
+    }
+    const effectiveRole: UserRole = isFounderPhone(user.phone) ? 'super_admin' : user.role;
+    const token = signToken({ userId: user.id, role: effectiveRole, phone: user.phone });
+    res.json({ token, user: publicUser({ ...user, role: effectiveRole }) });
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: 'Erreur lors de la connexion.' });
+  }
+});
+
+app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, full_name, phone, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at
+       FROM users WHERE id = $1`,
+      [req.user!.userId]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Compte introuvable.' });
+      return;
+    }
+    res.json(publicUser(result.rows[0]));
+  } catch (err) {
+    console.error('GET /users/me error:', err);
+    res.status(500).json({ error: 'Erreur chargement du profil.' });
+  }
+});
+
+// Conformité Google Play : suppression définitive du compte et données personnelles
+app.delete('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const activeOrders = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM orders
+       WHERE (buyer_id = $1 OR seller_id = $1)
+         AND escrow_status IN ('held_in_escrow', 'shipped', 'disputed')`,
+      [req.user!.userId]
+    );
+    if (activeOrders.rows[0].cnt > 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({
+        error: 'Impossible de supprimer le compte tant que des commandes Escrow sont en cours.',
+      });
+      return;
+    }
+    await client.query(`DELETE FROM users WHERE id = $1`, [req.user!.userId]);
+    await client.query('COMMIT');
+    res.json({ message: 'Votre compte et vos données ont été définitivement supprimés.' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('DELETE /users/me error:', err);
+    res.status(500).json({ error: 'Erreur lors de la suppression du compte.' });
+  } finally {
+    client.release();
+  }
+});
+
+// ====================================================================
+// CATALOGUE PRODUITS (3 rôles + filtrage + masquage tarif gros aux particuliers)
+// ====================================================================
+app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { city, category, search, role } = req.query;
+  const conditions: string[] = ['p.is_active = TRUE'];
+  const params: unknown[] = [];
+
+  if (city && typeof city === 'string' && city !== 'Toutes') {
+    params.push(city);
+    conditions.push(`u.city = $${params.length}`);
+  }
+  if (category && typeof category === 'string' && category !== 'Tout') {
+    params.push(category);
+    conditions.push(`p.category = $${params.length}`);
+  }
+  if (role && typeof role === 'string' && ['wholesaler', 'merchant', 'individual'].includes(role)) {
+    params.push(role);
+    conditions.push(`p.seller_role = $${params.length}`);
+  }
+  if (search && typeof search === 'string' && search.trim()) {
+    params.push(`%${search.trim().toLowerCase()}%`);
+    conditions.push(`(LOWER(p.title) LIKE $${params.length} OR LOWER(p.description) LIKE $${params.length})`);
+  }
+
+  const canSeeWholesale =
+    req.user &&
+    (req.user.role === 'merchant' ||
+      req.user.role === 'wholesaler' ||
+      req.user.role === 'super_admin');
+
+  try {
+    const result = await pool.query(
+      `SELECT p.*, u.full_name AS seller_name, u.phone AS seller_phone,
+              u.city AS seller_city, u.is_verified AS seller_verified
+       FROM products p
+       JOIN users u ON u.id = p.seller_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY (p.is_boosted AND (p.boost_expires_at IS NULL OR p.boost_expires_at > CURRENT_TIMESTAMP)) DESC,
+                p.created_at DESC`,
+      params
+    );
+    const items = result.rows.map((row) => ({
+      ...row,
+      wholesale_price: canSeeWholesale || row.seller_id === req.user?.userId ? row.wholesale_price : null,
+      moq: canSeeWholesale || row.seller_id === req.user?.userId ? row.moq : 1,
+    }));
+    res.json(items);
+  } catch (err) {
+    console.error('GET /api/products error:', err);
+    res.status(500).json({ error: 'Impossible de charger le catalogue.' });
+  }
+});
+
+app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { title, category, description, image_url, unit_price, wholesale_price, moq, stock_qty } =
+    req.body;
+  if (!title || !category || !unit_price || Number(unit_price) <= 0 || stock_qty === undefined) {
+    res.status(400).json({ error: 'Titre, catégorie, prix unitaire et stock valides requis.' });
+    return;
+  }
+  if (image_url && !isSafeHttpUrl(String(image_url))) {
+    res.status(400).json({ error: 'URL image invalide.' });
+    return;
+  }
+
+  try {
+    const uRes = await pool.query(
+      `SELECT role, subscription_tier, subscription_expires_at FROM users WHERE id = $1`,
+      [req.user!.userId]
+    );
+    const user = uRes.rows[0];
+    const isProActive =
+      user.subscription_tier === 'pro' &&
+      (!user.subscription_expires_at || new Date(user.subscription_expires_at) > new Date());
+
+    if (!isProActive && user.role !== 'super_admin') {
+      const limit = FREE_LISTING_LIMITS[user.role] ?? 3;
+      const countRes = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM products WHERE seller_id = $1 AND is_active = TRUE`,
+        [req.user!.userId]
+      );
+      if (countRes.rows[0].total >= limit) {
+        res.status(403).json({
+          error: `Limite atteinte (${limit} annonces actives gratuites pour votre profil). Passez au plan Pro.`,
+        });
+        return;
+      }
+    }
+
+    const safeWholesale = user.role === 'wholesaler' ? Number(wholesale_price || unit_price) : null;
+    const safeMoq = user.role === 'wholesaler' ? Math.max(1, Number(moq || 1)) : 1;
+    const safeStock = Math.max(0, Number(stock_qty));
+
+    const inserted = await pool.query(
+      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, unit_price, wholesale_price, moq, stock_qty, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING *`,
+      [
+        req.user!.userId,
+        user.role,
+        String(title).trim(),
+        String(category).trim(),
+        String(description || '').trim(),
+        String(image_url || '').trim(),
+        Math.round(Number(unit_price)),
+        safeWholesale ? Math.round(safeWholesale) : null,
+        safeMoq,
+        safeStock,
+        safeStock > 0,
+      ]
+    );
+    res.status(201).json(inserted.rows[0]);
+  } catch (err) {
+    console.error('POST /api/products error:', err);
+    res.status(500).json({ error: 'Erreur publication produit.' });
+  }
+});
+
+app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { stock_qty, unit_price, is_active } = req.body;
+  try {
+    const updated = await pool.query(
+      `UPDATE products
+       SET stock_qty = COALESCE($1, stock_qty),
+           unit_price = COALESCE($2, unit_price),
+           is_active = COALESCE($3, is_active)
+       WHERE id = $4 AND seller_id = $5
+       RETURNING *`,
+      [
+        stock_qty !== undefined ? Math.max(0, Number(stock_qty)) : null,
+        unit_price !== undefined ? Math.max(1, Math.round(Number(unit_price))) : null,
+        typeof is_active === 'boolean' ? is_active : null,
+        req.params.id,
+        req.user!.userId,
+      ]
+    );
+    if (updated.rows.length === 0) {
+      res.status(404).json({ error: 'Produit introuvable ou non autorisé.' });
+      return;
+    }
+    res.json(updated.rows[0]);
+  } catch (err) {
+    console.error('PATCH /api/products/:id error:', err);
+    res.status(500).json({ error: 'Erreur mise à jour produit.' });
+  }
+});
+
+// ====================================================================
+// PANIER MULTI-ARTICLES
+// ====================================================================
+app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT c.id, c.product_id, c.quantity, p.title, p.image_url, p.unit_price, p.wholesale_price,
+              p.moq, p.stock_qty, p.seller_role, u.full_name AS seller_name, u.city AS seller_city
+       FROM cart_items c
+       JOIN products p ON p.id = c.product_id
+       JOIN users u ON u.id = p.seller_id
+       WHERE c.user_id = $1
+       ORDER BY c.created_at DESC`,
+      [req.user!.userId]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /api/cart error:', err);
+    res.status(500).json({ error: 'Impossible de charger le panier.' });
+  }
+});
+
+app.post('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { product_id, quantity } = req.body;
+  const qty = Math.max(1, Number(quantity || 1));
+  try {
+    const result = await pool.query(
+      `INSERT INTO cart_items (user_id, product_id, quantity)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, product_id)
+       DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
+       RETURNING *`,
+      [req.user!.userId, product_id, qty]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('POST /api/cart error:', err);
+    res.status(500).json({ error: 'Erreur ajout panier.' });
+  }
+});
+
+app.delete('/api/cart/:productId', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await pool.query(
+      `DELETE FROM cart_items WHERE user_id = $1 AND product_id = $2`,
+      [req.user!.userId, req.params.productId]
+    );
+    res.json({ removed: true });
+  } catch (err) {
+    console.error('DELETE /api/cart error:', err);
+    res.status(500).json({ error: 'Erreur suppression article.' });
+  }
+});
+
+// ====================================================================
+// ACHATS GROUPÉS
+// ====================================================================
+app.get('/api/group-orders', async (_req, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT g.*, p.title AS product_title, p.image_url AS product_image,
+              p.unit_price, p.wholesale_price, p.seller_id,
+              u.full_name AS creator_name, s.full_name AS seller_name, s.city AS seller_city
+       FROM group_orders g
+       JOIN products p ON p.id = g.product_id
+       JOIN users u ON u.id = g.creator_id
+       JOIN users s ON s.id = p.seller_id
+       ORDER BY (g.status = 'open') DESC, g.expires_at ASC`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /api/group-orders error:', err);
+    res.status(500).json({ error: 'Erreur chargement achats groupés.' });
+  }
+});
+
+app.post('/api/group-orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { product_id, target_qty, initial_qty } = req.body;
+  const target = Math.max(2, Number(target_qty || 0));
+  const init = Math.min(target, Math.max(1, Number(initial_qty || 1)));
+  try {
+    const status = init >= target ? 'completed' : 'open';
+    const result = await pool.query(
+      `INSERT INTO group_orders (product_id, creator_id, target_qty, current_qty, status)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [product_id, req.user!.userId, target, init, status]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('POST /api/group-orders error:', err);
+    res.status(500).json({ error: 'Erreur création achat groupé.' });
+  }
+});
+
+app.post('/api/group-orders/:id/join', requireAuth, async (req: AuthRequest, res: Response) => {
+  const addQty = Math.max(1, Number(req.body.quantity || 1));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(`SELECT * FROM group_orders WHERE id = $1 FOR UPDATE`, [req.params.id]);
+    if (found.rows.length === 0 || found.rows[0].status !== 'open') {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Achat groupé indisponible ou déjà clôturé.' });
+      return;
+    }
+    const g = found.rows[0];
+    const nextQty = Math.min(g.target_qty, g.current_qty + addQty);
+    const nextStatus = nextQty >= g.target_qty ? 'completed' : 'open';
+    const updated = await client.query(
+      `UPDATE group_orders SET current_qty = $1, status = $2 WHERE id = $3 RETURNING *`,
+      [nextQty, nextStatus, req.params.id]
+    );
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Join group order error:', err);
+    res.status(500).json({ error: 'Erreur transactionnelle.' });
+  } finally {
+    client.release();
+  }
+});
+
+// ====================================================================
+// COMMANDES & ESCROW (ACID: vérification stock_qty >= quantity & décrément réel)
+// ====================================================================
+app.get('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT o.*, p.title AS product_title, p.image_url AS product_image,
+              b.full_name AS buyer_name, s.full_name AS seller_name, s.city AS seller_city
+       FROM orders o
+       JOIN products p ON p.id = o.product_id
+       JOIN users b ON b.id = o.buyer_id
+       JOIN users s ON s.id = o.seller_id
+       WHERE o.buyer_id = $1 OR o.seller_id = $1
+       ORDER BY o.created_at DESC`,
+      [req.user!.userId]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /api/orders error:', err);
+    res.status(500).json({ error: 'Impossible de charger les commandes.' });
+  }
+});
+
+app.post('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { product_id, quantity, group_order_id } = req.body;
+  const qty = Math.max(1, Number(quantity || 0));
+  if (!product_id || !Number.isFinite(qty)) {
+    res.status(400).json({ error: 'Produit et quantité requis.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prodRes = await client.query(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [product_id]);
+    if (prodRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const product = prodRes.rows[0];
+    if (!product.is_active || product.stock_qty < qty) {
+      await client.query('ROLLBACK');
+      res.status(409).json({
+        error: `Stock insuffisant (${product.stock_qty} disponible(s)).`,
+      });
+      return;
+    }
+
+    const canUseWholesale =
+      (req.user!.role === 'merchant' || req.user!.role === 'wholesaler' || req.user!.role === 'super_admin') &&
+      product.wholesale_price !== null &&
+      (qty >= product.moq || Boolean(group_order_id));
+
+    const unitUsed = canUseWholesale ? product.wholesale_price : product.unit_price;
+    const totalAmount = unitUsed * qty;
+    const commissionAmount = Math.round(totalAmount * COMMISSION_RATE);
+    const paymentRef = `FG-ORD-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+    const deliveryCode = generatePin();
+
+    // Décrément atomique du stock (trigger DB passe is_active = FALSE si stock = 0)
+    await client.query(
+      `UPDATE products SET stock_qty = stock_qty - $1 WHERE id = $2`,
+      [qty, product.id]
+    );
+
+    const insertedOrder = await client.query(
+      `INSERT INTO orders (buyer_id, seller_id, product_id, group_order_id, quantity, total_amount, commission_amount, payment_reference, escrow_status, delivery_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending_payment', $9)
+       RETURNING *`,
+      [req.user!.userId, product.seller_id, product.id, group_order_id || null, qty, totalAmount, commissionAmount, paymentRef, deliveryCode]
+    );
+
+    await client.query(
+      `INSERT INTO payment_intents (reference, user_id, purpose, target_id, amount_fcfa, status)
+       VALUES ($1, $2, 'order', $3, $4, 'pending')`,
+      [paymentRef, req.user!.userId, insertedOrder.rows[0].id, totalAmount]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      order: insertedOrder.rows[0],
+      payment_reference: paymentRef,
+      kkiapay_public_key: process.env.KKIAPAY_PUBLIC_KEY || '',
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('POST /api/orders error:', err);
+    res.status(500).json({ error: 'Erreur transactionnelle lors de la commande.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.patch('/api/orders/:id/ship', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { shipping_company, tracking_receipt_url } = req.body;
+  if (!shipping_company) {
+    res.status(400).json({ error: 'Compagnie de transport requise.' });
+    return;
+  }
+  if (tracking_receipt_url && !isSafeHttpUrl(String(tracking_receipt_url))) {
+    res.status(400).json({ error: 'Lien de reçu invalide.' });
+    return;
+  }
+  try {
+    const updated = await pool.query(
+      `UPDATE orders
+       SET escrow_status = 'shipped', shipping_company = $1, tracking_receipt_url = $2
+       WHERE id = $3 AND seller_id = $4 AND escrow_status = 'held_in_escrow'
+       RETURNING *`,
+      [String(shipping_company).trim(), tracking_receipt_url || null, req.params.id, req.user!.userId]
+    );
+    if (updated.rows.length === 0) {
+      res.status(404).json({ error: 'Commande introuvable ou non expédiable.' });
+      return;
+    }
+    res.json(updated.rows[0]);
+  } catch (err) {
+    console.error('Ship order error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’expédition.' });
+  }
+});
+
+app.post('/api/orders/:id/confirm-delivery', requireAuth, async (req: AuthRequest, res: Response) => {
+  const pin = String(req.body.delivery_code || '').trim();
+  if (!/^\d{4}$/.test(pin)) {
+    res.status(400).json({ error: 'Saisissez un code PIN à 4 chiffres valide.' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const orderRes = await client.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [req.params.id]);
+    if (orderRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    const order = orderRes.rows[0];
+    if (order.buyer_id !== req.user!.userId) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Seul l’acheteur peut libérer les fonds Escrow.' });
+      return;
+    }
+    if (order.delivery_code !== pin) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ error: 'Code PIN incorrect.' });
+      return;
+    }
+    if (!['held_in_escrow', 'shipped'].includes(order.escrow_status)) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Cette commande ne peut plus être libérée.' });
+      return;
+    }
+    const sellerNet = Math.max(0, order.total_amount - order.commission_amount);
+    await client.query(`UPDATE orders SET escrow_status = 'delivered' WHERE id = $1`, [order.id]);
+    await client.query(`UPDATE users SET wallet_balance = wallet_balance + $1 WHERE id = $2`, [sellerNet, order.seller_id]);
+    await client.query(
+      `INSERT INTO wallet_ledger (user_id, order_id, payment_reference, entry_type, direction, amount_fcfa, note)
+       VALUES ($1, $2, $3, 'escrow_release_seller', 'credit', $4, 'Livraison confirmée par PIN')`,
+      [order.seller_id, order.id, order.payment_reference, sellerNet]
+    );
+    await client.query(
+      `INSERT INTO wallet_ledger (order_id, payment_reference, entry_type, direction, amount_fcfa, note)
+       VALUES ($1, $2, 'platform_commission', 'credit', $3, 'Commission 3% FasoGros')`,
+      [order.id, order.payment_reference, order.commission_amount]
+    );
+    await client.query('COMMIT');
+    res.json({ message: 'Livraison confirmée et fonds Escrow libérés au vendeur.' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('confirm-delivery error:', err);
+    res.status(500).json({ error: 'Erreur libération Escrow.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/api/orders/:id/dispute', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const updated = await pool.query(
+      `UPDATE orders
+       SET escrow_status = 'disputed'
+       WHERE id = $1 AND (buyer_id = $2 OR seller_id = $2)
+         AND escrow_status IN ('held_in_escrow', 'shipped')
+       RETURNING *`,
+      [req.params.id, req.user!.userId]
+    );
+    if (updated.rows.length === 0) {
+      res.status(404).json({ error: 'Commande introuvable ou non éligible au litige.' });
+      return;
+    }
+    res.json(updated.rows[0]);
+  } catch (err) {
+    console.error('Dispute error:', err);
+    res.status(500).json({ error: 'Erreur ouverture du litige.' });
+  }
+});
+
+// ====================================================================
+// DEVIS EXPRESS (RFQ) — réservé aux Commerçants & Grossistes
+// ====================================================================
+app.get('/api/rfq', requireAuth, async (req: AuthRequest, res: Response) => {
+  if (req.user!.role === 'individual') {
+    res.status(403).json({ error: 'Les demandes de devis (RFQ) sont réservées aux Commerçants et Grossistes.' });
+    return;
+  }
+  try {
+    const [rfqs, offers] = await Promise.all([
+      pool.query(
+        `SELECT r.*, u.full_name AS buyer_name, u.phone AS buyer_phone
+         FROM rfq_requests r JOIN users u ON u.id = r.buyer_id
+         ORDER BY r.created_at DESC`
+      ),
+      pool.query(
+        `SELECT o.*, u.full_name AS wholesaler_name, u.is_verified AS wholesaler_verified
+         FROM rfq_offers o JOIN users u ON u.id = o.wholesaler_id
+         ORDER BY o.created_at DESC`
+      ),
+    ]);
+    const payload = rfqs.rows.map((r) => {
+      const rOffers = offers.rows.filter((o) => o.rfq_id === r.id);
+      const unlockedByMe = rOffers.some((o) => o.wholesaler_id === req.user!.userId && o.is_unlocked);
+      return {
+        ...r,
+        buyer_phone: unlockedByMe || r.buyer_id === req.user!.userId ? r.buyer_phone : 'Contact masqué (1 crédit)',
+        offers: rOffers,
+      };
+    });
+    res.json(payload);
+  } catch (err) {
+    console.error('GET /api/rfq error:', err);
+    res.status(500).json({ error: 'Erreur chargement RFQ.' });
+  }
+});
+
+app.post('/api/rfq', requireAuth, async (req: AuthRequest, res: Response) => {
+  if (req.user!.role !== 'merchant' && req.user!.role !== 'wholesaler' && req.user!.role !== 'super_admin') {
+    res.status(403).json({ error: 'Seuls les Commerçants et Grossistes peuvent publier un devis RFQ.' });
+    return;
+  }
+  const { title, desired_qty, target_city } = req.body;
+  if (!title || Number(desired_qty) < 1 || !ALLOWED_CITIES.includes(target_city)) {
+    res.status(400).json({ error: 'Paramètres RFQ invalides.' });
+    return;
+  }
+  try {
+    const inserted = await pool.query(
+      `INSERT INTO rfq_requests (buyer_id, title, desired_qty, target_city)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [req.user!.userId, String(title).trim(), Number(desired_qty), target_city]
+    );
+    res.status(201).json(inserted.rows[0]);
+  } catch (err) {
+    console.error('POST /api/rfq error:', err);
+    res.status(500).json({ error: 'Erreur création RFQ.' });
+  }
+});
+
+app.post('/api/rfq/:id/offers', requireAuth, async (req: AuthRequest, res: Response) => {
+  if (req.user!.role !== 'wholesaler' && req.user!.role !== 'super_admin') {
+    res.status(403).json({ error: 'Seuls les Grossistes peuvent soumettre une offre RFQ.' });
+    return;
+  }
+  const { proposed_price, delivery_delay } = req.body;
+  if (Number(proposed_price) <= 0 || !delivery_delay) {
+    res.status(400).json({ error: 'Prix et délai requis.' });
+    return;
+  }
+  try {
+    const inserted = await pool.query(
+      `INSERT INTO rfq_offers (rfq_id, wholesaler_id, proposed_price, delivery_delay)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [req.params.id, req.user!.userId, Math.round(Number(proposed_price)), String(delivery_delay).trim()]
+    );
+    res.status(201).json(inserted.rows[0]);
+  } catch (err) {
+    console.error('POST /api/rfq/:id/offers error:', err);
+    res.status(500).json({ error: 'Erreur envoi offre.' });
+  }
+});
+
+app.post('/api/rfq/offers/:id/unlock', requireAuth, async (req: AuthRequest, res: Response) => {
+  if (req.user!.role !== 'wholesaler' && req.user!.role !== 'super_admin') {
+    res.status(403).json({ error: 'Réservé aux Grossistes.' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const offerRes = await client.query(
+      `SELECT o.*, u.phone AS buyer_phone
+       FROM rfq_offers o
+       JOIN rfq_requests r ON r.id = o.rfq_id
+       JOIN users u ON u.id = r.buyer_id
+       WHERE o.id = $1 AND o.wholesaler_id = $2 FOR UPDATE`,
+      [req.params.id, req.user!.userId]
+    );
+    if (offerRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Offre introuvable.' });
+      return;
+    }
+    const offer = offerRes.rows[0];
+    if (offer.is_unlocked) {
+      await client.query('COMMIT');
+      res.json({ buyer_phone: offer.buyer_phone });
+      return;
+    }
+    const creditRes = await client.query(
+      `UPDATE users SET rfq_credits = rfq_credits - 1
+       WHERE id = $1 AND rfq_credits >= 1
+       RETURNING rfq_credits`,
+      [req.user!.userId]
+    );
+    if (creditRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(402).json({ error: 'Crédits RFQ insuffisants. Achetez un pack ou passez en Pro.' });
+      return;
+    }
+    await client.query(`UPDATE rfq_offers SET is_unlocked = TRUE WHERE id = $1`, [offer.id]);
+    await client.query(
+      `INSERT INTO wallet_ledger (user_id, entry_type, direction, amount_fcfa, note)
+       VALUES ($1, 'rfq_credit_unlock', 'debit', 0, '1 crédit RFQ utilisé pour débloquer contact acheteur')`,
+      [req.user!.userId]
+    );
+    await client.query('COMMIT');
+    res.json({ buyer_phone: offer.buyer_phone, remaining_credits: creditRes.rows[0].rfq_credits });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Unlock RFQ error:', err);
+    res.status(500).json({ error: 'Erreur déblocage contact.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`FasoGros Production API active sur le port ${PORT}`);
+});

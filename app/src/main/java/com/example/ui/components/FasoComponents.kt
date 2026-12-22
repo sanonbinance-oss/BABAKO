@@ -1,0 +1,486 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.FasoConstants
+import com.example.data.UserRole
+import com.example.data.formatFcfa
+import com.example.data.isValidHttpUrl
+import com.example.data.local.CartItemEntity
+import com.example.data.local.GroupOrderEntity
+import com.example.data.local.ProductEntity
+import com.example.ui.theme.FasoAmber
+import com.example.ui.theme.FasoAmberSoft
+import com.example.ui.theme.FasoGreen
+import com.example.ui.theme.FasoGreenDark
+import com.example.ui.theme.FasoGreenSoft
+import com.example.ui.theme.FasoNavy
+import com.example.ui.theme.FasoOrange
+import com.example.ui.theme.FasoOrangeDark
+import com.example.ui.theme.FasoOrangeSoft
+import com.example.ui.theme.FasoRed
+import com.example.ui.theme.FasoSlate
+import com.example.ui.theme.FasoSlateBorder
+import com.example.ui.theme.FasoSurfaceAlt
+import com.example.ui.theme.FasoWaveBlue
+import com.example.ui.theme.FasoWaveSoft
+import com.example.ui.theme.FasoWhite
+import kotlin.math.roundToInt
+
+@Composable
+fun ProductNetworkImage(
+    imageUrl: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    if (isValidHttpUrl(imageUrl)) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = contentDescription,
+            modifier = modifier.background(FasoSurfaceAlt),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Box(
+            modifier = modifier.background(FasoSurfaceAlt),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Inventory2,
+                contentDescription = contentDescription,
+                tint = FasoSlate.copy(alpha = 0.5f),
+                modifier = Modifier.size(36.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun RoleBadge(roleKey: String, modifier: Modifier = Modifier) {
+    val role = UserRole.fromKey(roleKey)
+    val (bg, fg) = when (role) {
+        UserRole.WHOLESALER -> FasoOrangeSoft to FasoOrangeDark
+        UserRole.MERCHANT -> FasoWaveSoft to FasoWaveBlue
+        UserRole.INDIVIDUAL -> FasoSurfaceAlt to FasoSlate
+        UserRole.SUPER_ADMIN -> FasoAmberSoft to FasoAmber
+    }
+    Surface(modifier = modifier, color = bg, shape = RoundedCornerShape(999.dp)) {
+        Text(
+            text = role.shortBadge,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = fg,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun VerifiedBadge(modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, color = FasoGreenSoft, shape = RoundedCornerShape(999.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(Icons.Rounded.Verified, contentDescription = "Vérifié", tint = FasoGreenDark, modifier = Modifier.size(12.dp))
+            Text("Vérifié", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = FasoGreenDark)
+        }
+    }
+}
+
+@Composable
+fun BoostedBadge(modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, color = FasoOrange, shape = RoundedCornerShape(999.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(Icons.Rounded.Bolt, contentDescription = "Boosté", tint = FasoWhite, modifier = Modifier.size(13.dp))
+            Text("BOOSTÉ", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), color = FasoWhite)
+        }
+    }
+}
+
+@Composable
+fun ConnectionStatusPill(isConnected: Boolean, modifier: Modifier = Modifier) {
+    val dot = if (isConnected) FasoGreen else FasoAmber
+    val bg = dot.copy(alpha = 0.22f)
+    Surface(modifier = modifier, color = bg, shape = RoundedCornerShape(999.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dot))
+            Text(
+                text = if (isConnected) "PostgreSQL Live" else "Hors ligne",
+                style = MaterialTheme.typography.labelSmall,
+                color = FasoWhite,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun QuantityStepper(
+    value: Int,
+    minValue: Int = 1,
+    maxValue: Int = Int.MAX_VALUE,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, FasoSlateBorder),
+        color = FasoWhite
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (value > minValue) onValueChange(value - 1) }) {
+                Icon(Icons.Rounded.Remove, contentDescription = "Diminuer", tint = if (value > minValue) FasoNavy else FasoSlate.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+            }
+            Text("$value", style = MaterialTheme.typography.titleMedium, color = FasoNavy, modifier = Modifier.padding(horizontal = 6.dp))
+            IconButton(onClick = { if (value < maxValue) onValueChange(value + 1) }) {
+                Icon(Icons.Rounded.Add, contentDescription = "Augmenter", tint = if (value < maxValue) FasoOrange else FasoSlate.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EscrowOrderSheet(
+    product: ProductEntity,
+    canSeeWholesale: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (quantity: Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val startQty = if (canSeeWholesale && product.wholesalePrice != null) product.moq.coerceAtMost(product.stockQty.coerceAtLeast(1)) else 1
+    var quantity by remember(product.id) { mutableIntStateOf(startQty) }
+
+    val applyWholesale = canSeeWholesale && product.wholesalePrice != null && quantity >= product.moq
+    val unitPrice = if (applyWholesale) product.wholesalePrice!! else product.unitPrice
+    val subtotal = unitPrice * quantity
+    val commission = (subtotal * FasoConstants.COMMISSION_RATE).roundToInt()
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = FasoWhite) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Commander (Escrow Kkiapay)", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            Text(product.title, style = MaterialTheme.typography.bodyMedium, color = FasoSlate, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Stock dispo : ${product.stockQty}", style = MaterialTheme.typography.titleSmall, color = FasoNavy)
+                    if (canSeeWholesale && product.wholesalePrice != null) {
+                        Text(
+                            if (applyWholesale) "Tarif GROS appliqué" else "Dès ${product.moq} u. pour le tarif gros",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (applyWholesale) FasoGreenDark else FasoOrangeDark
+                        )
+                    }
+                }
+                QuantityStepper(
+                    value = quantity,
+                    minValue = 1,
+                    maxValue = product.stockQty.coerceAtLeast(1),
+                    onValueChange = { quantity = it }
+                )
+            }
+
+            Surface(shape = RoundedCornerShape(12.dp), color = FasoSurfaceAlt, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Prix unitaire", style = MaterialTheme.typography.bodyMedium, color = FasoSlate)
+                        Text(formatFcfa(unitPrice), style = MaterialTheme.typography.titleSmall, color = FasoNavy)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Commission plateforme (3%)", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                        Text(formatFcfa(commission), style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total à sécuriser", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
+                        Text(formatFcfa(subtotal), style = MaterialTheme.typography.titleLarge, color = FasoOrangeDark)
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = FasoGreen, modifier = Modifier.size(18.dp))
+                Text(
+                    "Transaction SQL ACID : le stock est vérifié et réservé. Les fonds passent en Escrow dès validation du webhook Mobile Money.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FasoSlate
+                )
+            }
+
+            Button(
+                onClick = { onConfirm(quantity) },
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("confirm_order_button"),
+                colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
+                shape = RoundedCornerShape(14.dp),
+                enabled = product.stockQty >= 1
+            ) {
+                Text("Créer la commande (${formatFcfa(subtotal)})", color = FasoWhite)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CartBottomSheet(
+    items: List<CartItemEntity>,
+    onDismiss: () -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onCheckout: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val total = items.sumOf { item ->
+        val u = if (item.wholesalePrice != null && item.quantity >= item.moq) item.wholesalePrice else item.unitPrice
+        u * item.quantity
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = FasoWhite) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.ShoppingCart, contentDescription = null, tint = FasoOrange)
+                Text("Mon Panier (${items.size})", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            }
+            if (items.isEmpty()) {
+                Text("Votre panier est vide.", style = MaterialTheme.typography.bodyMedium, color = FasoSlate)
+            } else {
+                items.forEach { item ->
+                    Surface(shape = RoundedCornerShape(12.dp), color = FasoSurfaceAlt, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProductNetworkImage(
+                                imageUrl = item.imageUrl,
+                                contentDescription = item.title,
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall, color = FasoNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val u = if (item.wholesalePrice != null && item.quantity >= item.moq) item.wholesalePrice else item.unitPrice
+                                Text("${item.quantity} × ${formatFcfa(u)}", style = MaterialTheme.typography.bodySmall, color = FasoOrangeDark)
+                            }
+                            IconButton(onClick = { onRemoveItem(item.productId) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Retirer", tint = FasoRed)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = FasoSlateBorder)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Total estimé", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
+                    Text(formatFcfa(total), style = MaterialTheme.typography.titleLarge, color = FasoOrangeDark)
+                }
+                Button(
+                    onClick = onCheckout,
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("checkout_cart_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Valider le panier en Escrow", color = FasoWhite)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateGroupOrderSheet(
+    product: ProductEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (targetQty: Int, initialQty: Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var targetQty by remember(product.id) { mutableIntStateOf((product.moq * 2).coerceAtLeast(10)) }
+    var initialQty by remember(product.id) { mutableIntStateOf(1) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = FasoWhite) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Lancer un Achat Groupé", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Objectif du lot", style = MaterialTheme.typography.titleSmall, color = FasoNavy)
+                QuantityStepper(value = targetQty, minValue = 2, onValueChange = {
+                    targetQty = it
+                    if (initialQty > it) initialQty = it
+                })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Ma part initiale", style = MaterialTheme.typography.titleSmall, color = FasoNavy)
+                QuantityStepper(value = initialQty, minValue = 1, maxValue = targetQty, onValueChange = { initialQty = it })
+            }
+            Button(
+                onClick = { onConfirm(targetQty, initialQty) },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = FasoNavy),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Ouvrir l'achat groupé", color = FasoWhite)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun JoinGroupOrderSheet(
+    groupOrder: GroupOrderEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (qty: Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val remaining = (groupOrder.targetQty - groupOrder.currentQty).coerceAtLeast(1)
+    var qty by remember(groupOrder.id) { mutableIntStateOf(1) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = FasoWhite) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Rejoindre le lot", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            Text("${groupOrder.productTitle} • Reste $remaining u.", style = MaterialTheme.typography.bodyMedium, color = FasoSlate)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Quantité", style = MaterialTheme.typography.titleSmall, color = FasoNavy)
+                QuantityStepper(value = qty, minValue = 1, maxValue = remaining, onValueChange = { qty = it })
+            }
+            Button(
+                onClick = { onConfirm(qty) },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Confirmer (${formatFcfa(qty * groupOrder.wholesalePrice)})", color = FasoWhite)
+            }
+        }
+    }
+}
+
+@Composable
+fun CompactPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = FasoOrange,
+    contentColor: Color = FasoWhite,
+    enabled: Boolean = true,
+    testTag: String = ""
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .height(48.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun CompactOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    borderColor: Color = FasoSlateBorder,
+    contentColor: Color = FasoNavy,
+    testTag: String = ""
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier
+            .height(48.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, borderColor),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

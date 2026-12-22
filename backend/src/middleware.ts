@@ -1,0 +1,80 @@
+import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+
+export type UserRole = 'individual' | 'merchant' | 'wholesaler' | 'super_admin';
+
+export interface AuthPayload {
+  userId: string;
+  role: UserRole;
+  phone: string;
+}
+
+export interface AuthRequest extends Request {
+  user?: AuthPayload;
+}
+
+const RUNTIME_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+if (!process.env.JWT_SECRET) {
+  console.warn('JWT_SECRET non configuré : clé éphémère générée en mémoire pour cette session.');
+}
+
+export function normalizePhone(raw: string): string {
+  return String(raw || '').replace(/[\s\-().]/g, '');
+}
+
+export function isFounderPhone(phone: string): boolean {
+  const configured = normalizePhone(process.env.SUPER_ADMIN_PHONE || '');
+  return configured.length >= 8 && normalizePhone(phone) === configured;
+}
+
+export function signToken(payload: AuthPayload): string {
+  return jwt.sign(payload, RUNTIME_SECRET, { expiresIn: '14d' });
+}
+
+export function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentification requise.' });
+    return;
+  }
+  try {
+    req.user = jwt.verify(header.slice(7), RUNTIME_SECRET) as AuthPayload;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Session expirée ou invalide.' });
+  }
+}
+
+export function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction): void {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    try {
+      req.user = jwt.verify(header.slice(7), RUNTIME_SECRET) as AuthPayload;
+    } catch {
+      req.user = undefined;
+    }
+  }
+  next();
+}
+
+export function isSuperAdmin(req: AuthRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentification requise.' });
+    return;
+  }
+  if (req.user.role !== 'super_admin' && !isFounderPhone(req.user.phone)) {
+    res.status(403).json({ error: 'Accès strictement réservé au Super-Admin.' });
+    return;
+  }
+  next();
+}
+
+export function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,396 @@
+package com.example.data.remote
+
+import com.example.BuildConfig
+import com.squareup.moshi.Json
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.Interceptor
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
+import retrofit2.http.Query
+import java.util.concurrent.TimeUnit
+
+data class HealthDto(val status: String, val database: String? = null)
+
+data class AuthResponseDto(val token: String, val user: UserDto)
+
+data class UserDto(
+    val id: String,
+    @Json(name = "full_name") val fullName: String,
+    val phone: String,
+    val city: String,
+    val role: String,
+    @Json(name = "is_verified") val isVerified: Boolean = false,
+    @Json(name = "is_super_admin") val isSuperAdmin: Boolean = false,
+    @Json(name = "subscription_tier") val subscriptionTier: String = "free",
+    @Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
+    @Json(name = "rfq_credits") val rfqCredits: Int = 0,
+    @Json(name = "wallet_balance") val walletBalance: Int = 0
+)
+
+data class RegisterRequestDto(
+    @Json(name = "full_name") val fullName: String,
+    val phone: String,
+    val password: String,
+    val city: String,
+    val role: String
+)
+
+data class LoginRequestDto(val phone: String, val password: String)
+
+data class ProductDto(
+    val id: String,
+    @Json(name = "seller_id") val sellerId: String,
+    @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "seller_phone") val sellerPhone: String = "",
+    @Json(name = "seller_city") val sellerCity: String = "",
+    @Json(name = "seller_role") val sellerRole: String = "individual",
+    @Json(name = "seller_verified") val sellerVerified: Boolean = false,
+    val title: String,
+    val category: String,
+    val description: String = "",
+    @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "unit_price") val unitPrice: Int,
+    @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    val moq: Int = 1,
+    @Json(name = "stock_qty") val stockQty: Int,
+    @Json(name = "is_boosted") val isBoosted: Boolean = false,
+    @Json(name = "is_active") val isActive: Boolean = true
+)
+
+data class CreateProductRequestDto(
+    val title: String,
+    val category: String,
+    val description: String,
+    @Json(name = "image_url") val imageUrl: String,
+    @Json(name = "unit_price") val unitPrice: Int,
+    @Json(name = "wholesale_price") val wholesalePrice: Int?,
+    val moq: Int,
+    @Json(name = "stock_qty") val stockQty: Int
+)
+
+data class UpdateProductRequestDto(
+    @Json(name = "stock_qty") val stockQty: Int? = null,
+    @Json(name = "unit_price") val unitPrice: Int? = null,
+    @Json(name = "is_active") val isActive: Boolean? = null
+)
+
+data class UploadImageResponseDto(@Json(name = "image_url") val imageUrl: String)
+
+data class CartItemDto(
+    @Json(name = "product_id") val productId: String,
+    val quantity: Int,
+    val title: String,
+    @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "unit_price") val unitPrice: Int,
+    @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    val moq: Int = 1,
+    @Json(name = "stock_qty") val stockQty: Int = 0,
+    @Json(name = "seller_role") val sellerRole: String = "individual",
+    @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "seller_city") val sellerCity: String = ""
+)
+
+data class AddToCartRequestDto(@Json(name = "product_id") val productId: String, val quantity: Int)
+
+data class GroupOrderDto(
+    val id: String,
+    @Json(name = "product_id") val productId: String,
+    @Json(name = "product_title") val productTitle: String = "",
+    @Json(name = "product_image") val productImage: String = "",
+    @Json(name = "unit_price") val unitPrice: Int = 0,
+    @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "seller_city") val sellerCity: String = "",
+    @Json(name = "creator_name") val creatorName: String = "",
+    @Json(name = "target_qty") val targetQty: Int,
+    @Json(name = "current_qty") val currentQty: Int,
+    val status: String,
+    @Json(name = "expires_at") val expiresAt: String = ""
+)
+
+data class CreateGroupOrderRequestDto(
+    @Json(name = "product_id") val productId: String,
+    @Json(name = "target_qty") val targetQty: Int,
+    @Json(name = "initial_qty") val initialQty: Int
+)
+
+data class JoinGroupOrderRequestDto(val quantity: Int)
+
+data class OrderDto(
+    val id: String,
+    @Json(name = "buyer_id") val buyerId: String,
+    @Json(name = "buyer_name") val buyerName: String = "",
+    @Json(name = "seller_id") val sellerId: String,
+    @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "product_id") val productId: String,
+    @Json(name = "product_title") val productTitle: String = "",
+    @Json(name = "product_image") val productImage: String = "",
+    @Json(name = "group_order_id") val groupOrderId: String? = null,
+    val quantity: Int,
+    @Json(name = "total_amount") val totalAmount: Int,
+    @Json(name = "commission_amount") val commissionAmount: Int = 0,
+    @Json(name = "payment_reference") val paymentReference: String,
+    @Json(name = "escrow_status") val escrowStatus: String,
+    @Json(name = "delivery_code") val deliveryCode: String,
+    @Json(name = "shipping_company") val shippingCompany: String? = null,
+    @Json(name = "tracking_receipt_url") val trackingReceiptUrl: String? = null,
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+data class CreateOrderRequestDto(
+    @Json(name = "product_id") val productId: String,
+    val quantity: Int,
+    @Json(name = "group_order_id") val groupOrderId: String? = null
+)
+
+data class CreateOrderResponseDto(
+    val order: OrderDto,
+    @Json(name = "payment_reference") val paymentReference: String,
+    @Json(name = "kkiapay_public_key") val kkiapayPublicKey: String = ""
+)
+
+data class ShipOrderRequestDto(
+    @Json(name = "shipping_company") val shippingCompany: String,
+    @Json(name = "tracking_receipt_url") val trackingReceiptUrl: String? = null
+)
+
+data class ConfirmDeliveryRequestDto(@Json(name = "delivery_code") val deliveryCode: String)
+
+data class MessageResponseDto(val message: String? = null)
+
+data class InitiatePaymentRequestDto(
+    val purpose: String, // "subscription_pro" | "product_boost" | "rfq_credits"
+    @Json(name = "target_id") val targetId: String? = null
+)
+
+data class InitiatePaymentResponseDto(
+    @Json(name = "payment_reference") val paymentReference: String,
+    @Json(name = "amount_fcfa") val amountFcfa: Int,
+    @Json(name = "public_key") val publicKey: String = "",
+    val purpose: String
+)
+
+data class RfqOfferDto(
+    val id: String,
+    @Json(name = "rfq_id") val rfqId: String,
+    @Json(name = "wholesaler_id") val wholesalerId: String,
+    @Json(name = "wholesaler_name") val wholesalerName: String = "",
+    @Json(name = "wholesaler_verified") val wholesalerVerified: Boolean = false,
+    @Json(name = "proposed_price") val proposedPrice: Int,
+    @Json(name = "delivery_delay") val deliveryDelay: String,
+    @Json(name = "is_unlocked") val isUnlocked: Boolean = false
+)
+
+data class RfqRequestDto(
+    val id: String,
+    @Json(name = "buyer_id") val buyerId: String,
+    @Json(name = "buyer_name") val buyerName: String = "",
+    @Json(name = "buyer_phone") val buyerPhone: String = "",
+    val title: String,
+    @Json(name = "desired_qty") val desiredQty: Int,
+    @Json(name = "target_city") val targetCity: String,
+    val status: String,
+    @Json(name = "created_at") val createdAt: String = "",
+    val offers: List<RfqOfferDto> = emptyList()
+)
+
+data class CreateRfqRequestDto(
+    val title: String,
+    @Json(name = "desired_qty") val desiredQty: Int,
+    @Json(name = "target_city") val targetCity: String
+)
+
+data class CreateRfqOfferRequestDto(
+    @Json(name = "proposed_price") val proposedPrice: Int,
+    @Json(name = "delivery_delay") val deliveryDelay: String
+)
+
+data class UnlockOfferResponseDto(
+    @Json(name = "buyer_phone") val buyerPhone: String,
+    @Json(name = "remaining_credits") val remainingCredits: Int? = null
+)
+
+// Super-Admin DTOs
+data class AdminStatsDto(
+    @Json(name = "total_revenue_fcfa") val totalRevenueFcfa: Long = 0,
+    @Json(name = "commissions_fcfa") val commissionsFcfa: Long = 0,
+    @Json(name = "subscriptions_fcfa") val subscriptionsFcfa: Long = 0,
+    @Json(name = "boosts_fcfa") val boostsFcfa: Long = 0,
+    @Json(name = "rfq_credits_fcfa") val rfqCreditsFcfa: Long = 0,
+    @Json(name = "total_users") val totalUsers: Int = 0,
+    @Json(name = "pending_wholesalers") val pendingWholesalers: Int = 0,
+    @Json(name = "pro_users") val proUsers: Int = 0,
+    @Json(name = "total_orders") val totalOrders: Int = 0,
+    @Json(name = "escrow_held_fcfa") val escrowHeldFcfa: Long = 0,
+    @Json(name = "open_disputes") val openDisputes: Int = 0
+)
+
+data class VerifyWholesalerRequestDto(@Json(name = "is_verified") val isVerified: Boolean = true)
+
+data class ResolveDisputeRequestDto(val resolution: String) // "refund_buyer" | "release_seller"
+
+data class AdminDisputeDto(
+    val id: String,
+    @Json(name = "product_title") val productTitle: String = "",
+    @Json(name = "buyer_name") val buyerName: String = "",
+    @Json(name = "buyer_phone") val buyerPhone: String = "",
+    @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "seller_phone") val sellerPhone: String = "",
+    @Json(name = "total_amount") val totalAmount: Int = 0,
+    @Json(name = "payment_reference") val paymentReference: String = ""
+)
+
+interface FasoGrosApiService {
+    @GET("health")
+    suspend fun checkHealth(): HealthDto
+
+    @POST("auth/register")
+    suspend fun register(@Body body: RegisterRequestDto): AuthResponseDto
+
+    @POST("auth/login")
+    suspend fun login(@Body body: LoginRequestDto): AuthResponseDto
+
+    @GET("users/me")
+    suspend fun getMe(): UserDto
+
+    @DELETE("users/me")
+    suspend fun deleteAccount(): MessageResponseDto
+
+    @GET("products")
+    suspend fun getProducts(
+        @Query("role") role: String? = null,
+        @Query("city") city: String? = null,
+        @Query("category") category: String? = null,
+        @Query("search") search: String? = null
+    ): List<ProductDto>
+
+    @POST("products")
+    suspend fun createProduct(@Body body: CreateProductRequestDto): ProductDto
+
+    @PATCH("products/{id}")
+    suspend fun updateProduct(
+        @Path("id") id: String,
+        @Body body: UpdateProductRequestDto
+    ): ProductDto
+
+    @Multipart
+    @POST("uploads/product-image")
+    suspend fun uploadProductImage(@Part image: MultipartBody.Part): UploadImageResponseDto
+
+    @GET("cart")
+    suspend fun getCart(): List<CartItemDto>
+
+    @POST("cart")
+    suspend fun addToCart(@Body body: AddToCartRequestDto)
+
+    @DELETE("cart/{productId}")
+    suspend fun removeFromCart(@Path("productId") productId: String)
+
+    @GET("group-orders")
+    suspend fun getGroupOrders(): List<GroupOrderDto>
+
+    @POST("group-orders")
+    suspend fun createGroupOrder(@Body body: CreateGroupOrderRequestDto): GroupOrderDto
+
+    @POST("group-orders/{id}/join")
+    suspend fun joinGroupOrder(@Path("id") id: String, @Body body: JoinGroupOrderRequestDto): GroupOrderDto
+
+    @GET("orders")
+    suspend fun getOrders(): List<OrderDto>
+
+    @POST("orders")
+    suspend fun createOrder(@Body body: CreateOrderRequestDto): CreateOrderResponseDto
+
+    @PATCH("orders/{id}/ship")
+    suspend fun shipOrder(@Path("id") id: String, @Body body: ShipOrderRequestDto): OrderDto
+
+    @POST("orders/{id}/confirm-delivery")
+    suspend fun confirmDelivery(@Path("id") id: String, @Body body: ConfirmDeliveryRequestDto): MessageResponseDto
+
+    @POST("orders/{id}/dispute")
+    suspend fun disputeOrder(@Path("id") id: String): OrderDto
+
+    @POST("payments/initiate")
+    suspend fun initiatePayment(@Body body: InitiatePaymentRequestDto): InitiatePaymentResponseDto
+
+    @GET("rfq")
+    suspend fun getRfqs(): List<RfqRequestDto>
+
+    @POST("rfq")
+    suspend fun createRfq(@Body body: CreateRfqRequestDto)
+
+    @POST("rfq/{id}/offers")
+    suspend fun submitOffer(@Path("id") id: String, @Body body: CreateRfqOfferRequestDto)
+
+    @POST("rfq/offers/{id}/unlock")
+    suspend fun unlockOffer(@Path("id") id: String): UnlockOfferResponseDto
+
+    // Super-Admin endpoints
+    @GET("admin/stats")
+    suspend fun getAdminStats(): AdminStatsDto
+
+    @GET("admin/pending-wholesalers")
+    suspend fun getPendingWholesalers(): List<UserDto>
+
+    @PATCH("admin/verify/{userId}")
+    suspend fun verifyWholesaler(@Path("userId") userId: String, @Body body: VerifyWholesalerRequestDto): MessageResponseDto
+
+    @GET("admin/disputes")
+    suspend fun getAdminDisputes(): List<AdminDisputeDto>
+
+    @POST("admin/resolve-dispute/{orderId}")
+    suspend fun resolveDispute(@Path("orderId") orderId: String, @Body body: ResolveDisputeRequestDto): MessageResponseDto
+}
+
+object ApiClientFactory {
+    private val moshi: Moshi = Moshi.Builder()
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    fun create(baseUrl: String, tokenProvider: () -> String?): FasoGrosApiService {
+        val normalized = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+
+        val authInterceptor = Interceptor { chain ->
+            val token = tokenProvider()
+            val req = if (!token.isNullOrBlank()) {
+                chain.request().newBuilder()
+                    .header("Authorization", "Bearer $token")
+                    .build()
+            } else {
+                chain.request()
+            }
+            chain.proceed(req)
+        }
+
+        val clientBuilder = OkHttpClient.Builder()
+            .addInterceptor(authInterceptor)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+
+        if (BuildConfig.DEBUG) {
+            val logging = HttpLoggingInterceptor().apply {
+                level = HttpLoggingInterceptor.Level.BASIC
+            }
+            clientBuilder.addInterceptor(logging)
+        }
+
+        return Retrofit.Builder()
+            .baseUrl(normalized)
+            .client(clientBuilder.build())
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(FasoGrosApiService::class.java)
+    }
+}
