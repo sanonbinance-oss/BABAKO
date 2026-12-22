@@ -186,8 +186,8 @@ app.post(
       }
       await sharp(req.file.buffer)
         .rotate()
-        .resize({ width: 1080, height: 1080, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 80 })
+        .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 75 })
         .toFile(targetPath);
 
       const base = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
@@ -364,9 +364,9 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
   const conditions: string[] = ['p.is_active = TRUE'];
   const params: unknown[] = [];
 
-  if (city && typeof city === 'string' && city !== 'Toutes') {
-    params.push(city);
-    conditions.push(`u.city = $${params.length}`);
+  if (city && typeof city === 'string' && city !== 'Toutes' && city !== 'Tout le Burkina') {
+    params.push(`%${city.trim().toLowerCase()}%`);
+    conditions.push(`LOWER(u.city) LIKE $${params.length}`);
   }
   if (category && typeof category === 'string' && category !== 'Tout') {
     params.push(category);
@@ -378,32 +378,33 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
   }
   if (search && typeof search === 'string' && search.trim()) {
     params.push(`%${search.trim().toLowerCase()}%`);
-    conditions.push(`(LOWER(p.title) LIKE $${params.length} OR LOWER(p.description) LIKE $${params.length})`);
+    conditions.push(
+      `(LOWER(p.title) LIKE $${params.length} OR LOWER(p.description) LIKE $${params.length} OR LOWER(u.full_name) LIKE $${params.length} OR LOWER(u.city) LIKE $${params.length} OR LOWER(p.category) LIKE $${params.length})`
+    );
   }
-
-  const canSeeWholesale =
-    req.user &&
-    (req.user.role === 'merchant' ||
-      req.user.role === 'wholesaler' ||
-      req.user.role === 'super_admin');
 
   try {
     const result = await pool.query(
       `SELECT p.*, u.full_name AS seller_name, u.phone AS seller_phone,
-              u.city AS seller_city, u.is_verified AS seller_verified,
+              u.city AS seller_city,
+              u.subscription_status AS seller_subscription_status,
+              u.subscription_expires_at AS seller_subscription_expires_at,
+              (u.is_verified = TRUE OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) AS seller_verified,
               COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
        FROM products p
        JOIN users u ON u.id = p.seller_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY (p.is_boosted AND (p.boost_expires_at IS NULL OR p.boost_expires_at > CURRENT_TIMESTAMP)) DESC,
+                (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP)) DESC,
                 p.created_at DESC`,
       params
     );
     const items = result.rows.map((row) => ({
       ...row,
       whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
-      wholesale_price: canSeeWholesale || row.seller_id === req.user?.userId ? row.wholesale_price : null,
-      moq: canSeeWholesale || row.seller_id === req.user?.userId ? row.moq : 1,
+      seller_verified: Boolean(row.seller_verified),
+      wholesale_price: row.wholesale_price ? Number(row.wholesale_price) : null,
+      moq: Number(row.moq || 1),
     }));
     res.status(200).json(items);
   } catch (err) {

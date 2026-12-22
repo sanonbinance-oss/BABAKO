@@ -272,13 +272,13 @@ class FasoGrosRepository(
             val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
                 val raw = BitmapFactory.decodeStream(stream)
                     ?: return@withContext AppResult.Error("Format d'image non pris en charge.")
-                val maxSide = 1080
+                val maxSide = 800
                 val scale = minOf(1f, maxSide.toFloat() / maxOf(raw.width, raw.height))
                 val resized = if (scale < 1f) {
                     Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true)
                 } else raw
                 ByteArrayOutputStream().use { out ->
-                    resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    resized.compress(Bitmap.CompressFormat.JPEG, 75, out)
                     out.toByteArray()
                 }
             } ?: return@withContext AppResult.Error("Impossible de lire la photo sélectionnée.")
@@ -607,7 +607,7 @@ class FasoGrosRepository(
         whatsappPhone = whatsappPhone.ifBlank { sellerPhone },
         sellerCity = sellerCity,
         sellerRole = sellerRole,
-        sellerVerified = sellerVerified,
+        sellerVerified = sellerVerified || sellerSubscriptionStatus == "active",
         title = title,
         category = category,
         description = description,

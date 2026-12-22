@@ -96,24 +96,16 @@ fun OrdersScreen(
     Box(modifier = modifier.fillMaxSize().background(FasoOffWhite), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().background(FasoNavy).statusBarsPadding().padding(horizontal = 16.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = FasoOrange, modifier = Modifier.size(26.dp))
-                        Text("Mes Commandes", style = MaterialTheme.typography.headlineMedium, color = FasoWhite)
-                    }
-                    Text(
-                        "Finalisez le paiement et la livraison directement avec votre fournisseur sur WhatsApp.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FasoWhite.copy(alpha = 0.8f)
-                    )
-                }
+                Text(
+                    text = "Finalisez le paiement et la livraison directement avec votre vendeur sur WhatsApp.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FasoSlate,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
 
             if (activeUser == null) {

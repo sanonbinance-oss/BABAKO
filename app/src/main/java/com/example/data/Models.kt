@@ -10,7 +10,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 enum class UserRole(val key: String, val label: String, val shortBadge: String, val freeQuota: Int) {
-    INDIVIDUAL("individual", "Acheteur / Particulier", "Particulier", 3),
+    INDIVIDUAL("individual", "Particulier / Acheteur", "Particulier", 3),
     MERCHANT("merchant", "Commerçant / Revendeur", "Commerçant", 10),
     WHOLESALER("wholesaler", "Grossiste / Fournisseur", "Grossiste", 5),
     SUPER_ADMIN("super_admin", "Super-Admin", "Admin", Int.MAX_VALUE);
@@ -22,25 +22,33 @@ enum class UserRole(val key: String, val label: String, val shortBadge: String, 
 }
 
 object FasoConstants {
+    const val ALL_BURKINA = "Tout le Burkina"
+
     val CITIES = listOf(
         "Ouagadougou",
         "Bobo-Dioulasso",
         "Koudougou",
         "Banfora",
         "Ouahigouya",
-        "Autre"
+        "Tenkodogo",
+        "Fada N'Gourma",
+        "Kaya"
     )
+
+    val CITY_FILTERS = listOf(ALL_BURKINA) + CITIES
 
     val CATEGORIES = listOf(
         "Tout",
-        "Agroalimentaire",
-        "Énergie Solaire",
-        "Textile & Mode",
-        "Électronique",
-        "Quincaillerie",
-        "Cosmétiques",
-        "Autre"
+        "Alimentation & Vivres",
+        "Habillement & Bazin",
+        "Téléphones & Électronique",
+        "Cosmétiques & Beauté",
+        "Quincaillerie & Construction",
+        "Moto & Pièces",
+        "Maison & Meubles"
     )
+
+    val PRODUCT_CATEGORIES = CATEGORIES.filter { it != "Tout" }
 
     val ROLE_FILTERS = listOf(
         "all" to "Tous",
@@ -66,7 +74,7 @@ object FasoConstants {
     const val PRIVACY_POLICY_TEXT =
         "Politique de Confidentialité — BABAKO\n\n" +
             "1. Données collectées : nom complet, numéro de téléphone, ville ou quartier, profil commercial, annonces et historique de commandes.\n\n" +
-            "2. Finalité : mise en relation directe entre acheteurs, commerçants et grossistes au Burkina Faso, gestion des abonnements vendeurs et contact direct via WhatsApp.\n\n" +
+            "2. Finalité : mise en relation directe entre acheteurs, commerçants et grossistes au Burkina Faso, gestion des abonnements vendeurs et contact direct par appel ou WhatsApp.\n\n" +
             "3. Sécurité : vos mots de passe et codes PIN sont chiffrés, toutes les communications sont protégées et l'accès aux photos utilise le sélecteur sécurisé d'Android.\n\n" +
             "4. Vos droits : vous pouvez supprimer définitivement votre compte et vos données à tout moment depuis l'onglet Compte."
 }
@@ -110,6 +118,19 @@ fun openWhatsAppChat(context: Context, phone: String, message: String) {
             "WhatsApp indisponible ($phone)",
             Toast.LENGTH_SHORT
         ).show()
+    }
+}
+
+fun openPhoneDialer(context: Context, phone: String) {
+    val cleaned = phone.replace(Regex("[^+0-9]"), "")
+    if (cleaned.isBlank()) {
+        Toast.makeText(context, "Numéro indisponible", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned")))
+    } catch (_: Exception) {
+        Toast.makeText(context, "Impossible d'ouvrir l'appel ($cleaned)", Toast.LENGTH_SHORT).show()
     }
 }
 

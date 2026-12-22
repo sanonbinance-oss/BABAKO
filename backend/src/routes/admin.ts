@@ -58,21 +58,21 @@ adminRouter.patch('/users/:userId/subscription', async (req: AuthRequest, res: R
                SET subscription_status = 'active',
                    subscription_plan = 'mensuel',
                    subscription_tier = 'pro',
-                   is_verified = CASE WHEN role = 'wholesaler' THEN TRUE ELSE is_verified END,
+                   is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
                    subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + INTERVAL '30 days'
                WHERE id = $1
                RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement Mensuel activé (+30 jours).';
+      message = 'Abonnement Mensuel activé (+30 jours) — badge Vendeur Vérifié attribué.';
     } else if (action === 'annuel') {
       query = `UPDATE users
                SET subscription_status = 'active',
                    subscription_plan = 'annuel',
                    subscription_tier = 'pro',
-                   is_verified = CASE WHEN role = 'wholesaler' THEN TRUE ELSE is_verified END,
+                   is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
                    subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + INTERVAL '365 days'
                WHERE id = $1
                RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement Annuel activé (+365 jours).';
+      message = 'Abonnement Annuel activé (+365 jours) — badge Vendeur Vérifié attribué.';
     } else if (action === 'trial') {
       query = `UPDATE users
                SET subscription_status = 'trial',
@@ -86,10 +86,11 @@ adminRouter.patch('/users/:userId/subscription', async (req: AuthRequest, res: R
       query = `UPDATE users
                SET subscription_status = 'expired',
                    subscription_tier = 'free',
+                   is_verified = CASE WHEN role = 'super_admin' THEN TRUE ELSE FALSE END,
                    subscription_expires_at = CURRENT_TIMESTAMP
                WHERE id = $1
                RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement suspendu (expiré).';
+      message = 'Abonnement suspendu.';
     }
 
     const result = await pool.query(query, [userId]);

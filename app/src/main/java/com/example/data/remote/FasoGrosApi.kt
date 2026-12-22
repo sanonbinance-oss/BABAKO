@@ -60,6 +60,7 @@ data class ProductDto(
     @Json(name = "seller_city") val sellerCity: String = "",
     @Json(name = "seller_role") val sellerRole: String = "individual",
     @Json(name = "seller_verified") val sellerVerified: Boolean = false,
+    @Json(name = "seller_subscription_status") val sellerSubscriptionStatus: String? = null,
     val title: String,
     val category: String,
     val description: String = "",

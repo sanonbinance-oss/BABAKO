@@ -34,10 +34,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class AppTab(val route: String, val label: String) {
-    CATALOG("catalog", "Catalogue"),
-    GROUP_ORDERS("group_orders", "Groupés"),
-    RFQ("rfq", "Devis"),
-    ORDERS("orders", "Commandes"),
+    CATALOG("home", "Accueil"),
+    CATEGORIES("categories", "Catégories"),
+    CART("cart", "Panier"),
     ACCOUNT("account", "Compte")
 }
 
@@ -69,7 +68,7 @@ data class FasoUiState(
     val rfqRequests: List<RfqRequestEntity> = emptyList(),
     val rfqOffers: List<RfqOfferEntity> = emptyList(),
     val selectedRoleFilter: String = "all",
-    val selectedCity: String = "Toutes",
+    val selectedCity: String = "Tout le Burkina",
     val selectedCategory: String = "Tout",
     val searchQuery: String = "",
     val isSyncing: Boolean = true,
@@ -85,7 +84,7 @@ sealed interface UiEvent {
 
 private data class CatalogFilter(
     val role: String = "all",
-    val city: String = "Toutes",
+    val city: String = "Tout le Burkina",
     val category: String = "Tout",
     val query: String = ""
 )
@@ -95,7 +94,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val repository = FasoGrosRepository(application, database.dao())
 
     private val _roleFilter = MutableStateFlow("all")
-    private val _cityFilter = MutableStateFlow("Toutes")
+    private val _cityFilter = MutableStateFlow("Tout le Burkina")
     private val _categoryFilter = MutableStateFlow("Tout")
     private val _searchQuery = MutableStateFlow("")
     private val _isSyncing = MutableStateFlow(true)
@@ -104,6 +103,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
     val events = _events.asSharedFlow()
+
+    private val _selectedProductForDetail = MutableStateFlow<ProductEntity?>(null)
+    val selectedProductForDetail: StateFlow<ProductEntity?> = _selectedProductForDetail.asStateFlow()
 
     private val _selectedProductForOrder = MutableStateFlow<ProductEntity?>(null)
     val selectedProductForOrder: StateFlow<ProductEntity?> = _selectedProductForOrder.asStateFlow()
@@ -116,6 +118,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
 
     private val _showCartSheet = MutableStateFlow(false)
     val showCartSheet: StateFlow<Boolean> = _showCartSheet.asStateFlow()
+
+    private val _showOrdersSheet = MutableStateFlow(false)
+    val showOrdersSheet: StateFlow<Boolean> = _showOrdersSheet.asStateFlow()
 
     private val _adminState = MutableStateFlow(AdminDashboardState())
     val adminState: StateFlow<AdminDashboardState> = _adminState.asStateFlow()
@@ -155,12 +160,14 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         val q = filter.query.trim().lowercase()
         val filtered = core.products.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
-            val matchCity = filter.city == "Toutes" || p.sellerCity.contains(filter.city, ignoreCase = true)
+            val matchCity = filter.city == "Tout le Burkina" || filter.city == "Toutes" || p.sellerCity.contains(filter.city, ignoreCase = true)
             val matchCat = filter.category == "Tout" || p.category == filter.category
             val matchQ = q.isEmpty() ||
                 p.title.lowercase().contains(q) ||
                 p.description.lowercase().contains(q) ||
-                p.sellerName.lowercase().contains(q)
+                p.sellerName.lowercase().contains(q) ||
+                p.sellerCity.lowercase().contains(q) ||
+                p.category.lowercase().contains(q)
             matchRole && matchCity && matchCat && matchQ
         }
         FasoUiState(
@@ -249,10 +256,12 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun updateCity(city: String) { _cityFilter.value = city }
     fun updateCategory(category: String) { _categoryFilter.value = category }
     fun updateSearchQuery(query: String) { _searchQuery.value = query }
+    fun openProductDetail(product: ProductEntity?) { _selectedProductForDetail.value = product }
     fun openOrderSheet(product: ProductEntity?) { _selectedProductForOrder.value = product }
     fun openCreateGroupSheet(product: ProductEntity?) { _selectedProductForGroup.value = product }
     fun openJoinGroupSheet(group: GroupOrderEntity?) { _selectedGroupToJoin.value = group }
     fun setCartVisible(visible: Boolean) { _showCartSheet.value = visible }
+    fun setOrdersVisible(visible: Boolean) { _showOrdersSheet.value = visible }
 
     fun syncFromServer(silent: Boolean = false) {
         viewModelScope.launch {
@@ -330,8 +339,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.checkoutCart(items)) {
                 is AppResult.Success -> {
                     _showCartSheet.value = false
+                    _showOrdersSheet.value = true
                     emit(res.message ?: "Commande enregistrée !")
-                    _events.tryEmit(UiEvent.NavigateToTab(AppTab.ORDERS))
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
@@ -344,8 +353,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.createOrder(product.id, qty)) {
                 is AppResult.Success -> {
                     _selectedProductForOrder.value = null
+                    _selectedProductForDetail.value = null
+                    _showOrdersSheet.value = true
                     emit(res.message ?: "Commande enregistrée !")
-                    _events.tryEmit(UiEvent.NavigateToTab(AppTab.ORDERS))
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
@@ -359,7 +369,6 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                 is AppResult.Success -> {
                     _selectedProductForGroup.value = null
                     emit(res.message ?: "Achat groupé ouvert !")
-                    _events.tryEmit(UiEvent.NavigateToTab(AppTab.GROUP_ORDERS))
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }

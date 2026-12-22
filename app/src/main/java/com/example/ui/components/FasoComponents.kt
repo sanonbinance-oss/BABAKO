@@ -60,6 +60,11 @@ import com.example.data.openWhatsAppChat
 import com.example.data.local.CartItemEntity
 import com.example.data.local.GroupOrderEntity
 import com.example.data.local.ProductEntity
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.AmberDark
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.EmeraldDark
+import com.example.ui.theme.EmeraldSoft
 import com.example.ui.theme.FasoAmber
 import com.example.ui.theme.FasoAmberSoft
 import com.example.ui.theme.FasoGreen
@@ -76,6 +81,8 @@ import com.example.ui.theme.FasoSurfaceAlt
 import com.example.ui.theme.FasoWaveBlue
 import com.example.ui.theme.FasoWaveSoft
 import com.example.ui.theme.FasoWhite
+import com.example.ui.theme.VerifiedGreen
+import com.example.ui.theme.VerifiedGreenSoft
 import kotlin.math.roundToInt
 
 @Composable
@@ -110,10 +117,10 @@ fun ProductNetworkImage(
 fun RoleBadge(roleKey: String, modifier: Modifier = Modifier) {
     val role = UserRole.fromKey(roleKey)
     val (bg, fg) = when (role) {
-        UserRole.WHOLESALER -> FasoOrangeSoft to FasoOrangeDark
-        UserRole.MERCHANT -> FasoWaveSoft to FasoWaveBlue
+        UserRole.WHOLESALER -> AmberSoft to AmberDark
+        UserRole.MERCHANT -> EmeraldSoft to EmeraldDark
         UserRole.INDIVIDUAL -> FasoSurfaceAlt to FasoSlate
-        UserRole.SUPER_ADMIN -> FasoAmberSoft to FasoAmber
+        UserRole.SUPER_ADMIN -> AmberSoft to AmberDark
     }
     Surface(modifier = modifier, color = bg, shape = RoundedCornerShape(999.dp)) {
         Text(
@@ -127,29 +134,34 @@ fun RoleBadge(roleKey: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun VerifiedBadge(modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, color = FasoGreenSoft, shape = RoundedCornerShape(999.dp)) {
+fun VerifiedBadge(modifier: Modifier = Modifier, compact: Boolean = false) {
+    Surface(modifier = modifier, color = VerifiedGreenSoft, shape = RoundedCornerShape(999.dp)) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Rounded.Verified, contentDescription = "Vérifié", tint = FasoGreenDark, modifier = Modifier.size(12.dp))
-            Text("Vérifié", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = FasoGreenDark)
+            Icon(Icons.Rounded.Verified, contentDescription = "Vendeur Vérifié", tint = VerifiedGreen, modifier = Modifier.size(12.dp))
+            Text(
+                text = if (compact) "Vérifié" else "Vendeur Vérifié",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = VerifiedGreen,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
 fun BoostedBadge(modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, color = FasoOrange, shape = RoundedCornerShape(999.dp)) {
+    Surface(modifier = modifier, color = AmberAccent, shape = RoundedCornerShape(999.dp)) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Rounded.Bolt, contentDescription = "Boosté", tint = FasoWhite, modifier = Modifier.size(13.dp))
-            Text("BOOSTÉ", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), color = FasoWhite)
+            Icon(Icons.Rounded.Bolt, contentDescription = "En avant", tint = FasoWhite, modifier = Modifier.size(13.dp))
+            Text("TOP", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), color = FasoWhite)
         }
     }
 }

@@ -7,31 +7,31 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val ColorOutlineSubtle = androidx.compose.ui.graphics.Color(0xFFCBD5E1)
+private val ColorOutlineSubtle = BorderLight
 
-private val FasoLightColorScheme = lightColorScheme(
-    primary = FasoOrange,
-    onPrimary = FasoWhite,
-    primaryContainer = FasoOrangeSoft,
-    onPrimaryContainer = FasoOrangeDark,
-    secondary = FasoNavy,
-    onSecondary = FasoWhite,
-    secondaryContainer = FasoSurfaceAlt,
-    onSecondaryContainer = FasoNavy,
-    tertiary = FasoGreen,
-    onTertiary = FasoWhite,
-    tertiaryContainer = FasoGreenSoft,
-    onTertiaryContainer = FasoGreenDark,
-    background = FasoOffWhite,
-    onBackground = FasoNavy,
-    surface = FasoWhite,
-    onSurface = FasoNavy,
-    surfaceVariant = FasoSurfaceAlt,
-    onSurfaceVariant = FasoSlate,
-    outline = FasoSlateBorder,
+private val BabakoLightColorScheme = lightColorScheme(
+    primary = EmeraldPrimary,
+    onPrimary = SurfaceWhite,
+    primaryContainer = EmeraldSoft,
+    onPrimaryContainer = EmeraldDark,
+    secondary = AmberAccent,
+    onSecondary = SurfaceWhite,
+    secondaryContainer = AmberSoft,
+    onSecondaryContainer = AmberDark,
+    tertiary = VerifiedGreen,
+    onTertiary = SurfaceWhite,
+    tertiaryContainer = VerifiedGreenSoft,
+    onTertiaryContainer = VerifiedGreen,
+    background = BgClean,
+    onBackground = InkDark,
+    surface = SurfaceWhite,
+    onSurface = InkDark,
+    surfaceVariant = SurfaceSubtle,
+    onSurfaceVariant = InkSlate,
+    outline = BorderLight,
     outlineVariant = ColorOutlineSubtle,
     error = FasoRed,
-    onError = FasoWhite,
+    onError = SurfaceWhite,
     errorContainer = FasoRedSoft,
     onErrorContainer = FasoRed
 )
@@ -40,7 +40,7 @@ val FasoShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(16.dp),
     extraLarge = RoundedCornerShape(24.dp)
 )
 
@@ -49,7 +49,7 @@ fun FasoGrosTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = FasoLightColorScheme,
+        colorScheme = BabakoLightColorScheme,
         typography = FasoTypography,
         shapes = FasoShapes,
         content = content
