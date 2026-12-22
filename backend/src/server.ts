@@ -112,20 +112,44 @@ function generatePin(): string {
 
 function publicUser(row: Record<string, unknown>) {
   const phone = String(row.phone || '');
+  const role = String(row.role || 'individual');
+  const expiresAt = row.subscription_expires_at ? new Date(String(row.subscription_expires_at)) : null;
+  const expiredByDate =
+    (role === 'merchant' || role === 'wholesaler') &&
+    expiresAt !== null &&
+    !Number.isNaN(expiresAt.getTime()) &&
+    expiresAt.getTime() < Date.now();
+  const rawStatus = String(row.subscription_status || 'trial');
+  const effectiveStatus = expiredByDate ? 'expired' : rawStatus;
+
   return {
     id: row.id,
     full_name: row.full_name,
     phone,
     city: row.city,
-    role: row.role,
+    role,
     is_verified: Boolean(row.is_verified),
-    is_super_admin: row.role === 'super_admin' || isFounderPhone(phone),
-    subscription_tier: row.subscription_tier,
+    is_super_admin: role === 'super_admin' || isFounderPhone(phone),
+    subscription_tier: row.subscription_tier || 'free',
+    subscription_status: effectiveStatus,
+    subscription_plan: String(row.subscription_plan || 'trial'),
     subscription_expires_at: row.subscription_expires_at,
     rfq_credits: Number(row.rfq_credits || 0),
     wallet_balance: Number(row.wallet_balance || 0),
     created_at: row.created_at,
   };
+}
+
+async function ensureSchemaMigrations(): Promise<void> {
+  try {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial'`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial'`);
+    await pool.query(`ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120)`);
+    await pool.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check`);
+    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT ''`);
+  } catch (err) {
+    console.warn('Migration SQL automatique ignorée ou en attente :', err);
+  }
 }
 
 // Routes modulaires
@@ -181,29 +205,52 @@ app.post(
 app.post('/api/auth/register', async (req, res: Response) => {
   const { full_name, phone, password, city, role } = req.body;
   const cleanPhone = normalizePhone(String(phone || ''));
-  if (!full_name || cleanPhone.length < 8 || !password || String(password).length < 6) {
-    res.status(400).json({ error: 'Nom, téléphone valide et mot de passe (min 6 caractères) requis.' });
-    return;
-  }
-  if (!ALLOWED_CITIES.includes(city)) {
-    res.status(400).json({ error: 'Ville non reconnue.' });
+  const cleanName = String(full_name || '').trim();
+  const cleanCity = String(city || '').trim() || 'Ouagadougou';
+  const cleanPass = String(password || '');
+  if (cleanName.length < 2 || cleanPhone.length < 8 || cleanPass.length < 4) {
+    res.status(400).json({ error: 'Nom, numéro valide et mot de passe / code PIN (min 4 caractères) requis.' });
     return;
   }
   if (!REGISTER_ROLES.includes(role)) {
-    res.status(400).json({ error: 'Choisissez un profil : individual, merchant ou wholesaler.' });
+    res.status(400).json({ error: 'Choisissez un profil : Particulier, Commerçant ou Grossiste.' });
     return;
   }
 
   const assignedRole: UserRole = isFounderPhone(cleanPhone) ? 'super_admin' : role;
   const initialCredits = assignedRole === 'wholesaler' ? 2 : 0;
+  const isSeller = assignedRole === 'merchant' || assignedRole === 'wholesaler';
+  const initialStatus = isSeller ? 'trial' : 'active';
+  const initialPlan = isSeller ? 'trial' : 'mensuel';
 
   try {
-    const hash = await bcrypt.hash(String(password), 12);
+    const hash = await bcrypt.hash(cleanPass, 12);
     const result = await pool.query(
-      `INSERT INTO users (full_name, phone, password_hash, city, role, is_verified, subscription_tier, rfq_credits)
-       VALUES ($1, $2, $3, $4, $5, FALSE, 'free', $6)
-       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at`,
-      [String(full_name).trim(), cleanPhone, hash, city, assignedRole, initialCredits]
+      `INSERT INTO users (
+         full_name, phone, password_hash, city, role, is_verified,
+         subscription_tier, subscription_status, subscription_plan, subscription_expires_at, rfq_credits
+       )
+       VALUES (
+         $1, $2, $3, $4, $5, $6,
+         'free', $7, $8,
+         CASE WHEN $9 THEN CURRENT_TIMESTAMP + INTERVAL '7 days' ELSE NULL END,
+         $10
+       )
+       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier,
+                 subscription_status, subscription_plan, subscription_expires_at,
+                 rfq_credits, wallet_balance, created_at`,
+      [
+        cleanName.slice(0, 120),
+        cleanPhone,
+        hash,
+        cleanCity.slice(0, 120),
+        assignedRole,
+        assignedRole === 'super_admin',
+        initialStatus,
+        initialPlan,
+        isSeller,
+        initialCredits,
+      ]
     );
     const user = result.rows[0];
     const token = signToken({ userId: user.id, role: user.role, phone: user.phone });
@@ -221,25 +268,31 @@ app.post('/api/auth/register', async (req, res: Response) => {
 
 app.post('/api/auth/login', async (req, res: Response) => {
   const cleanPhone = normalizePhone(String(req.body.phone || ''));
+  const phoneDigits = cleanPhone.replace(/\D/g, '');
   const password = String(req.body.password || '');
-  if (!cleanPhone || !password) {
-    res.status(400).json({ error: 'Numéro et mot de passe requis.' });
+  if (phoneDigits.length < 8 || !password) {
+    res.status(400).json({ error: 'Numéro et mot de passe / code PIN requis.' });
     return;
   }
+  const last8 = phoneDigits.slice(-8);
   try {
     const result = await pool.query(
-      `SELECT id, full_name, phone, password_hash, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at
-       FROM users WHERE phone = $1`,
-      [cleanPhone]
+      `SELECT id, full_name, phone, password_hash, city, role, is_verified, subscription_tier,
+              subscription_status, subscription_plan, subscription_expires_at,
+              rfq_credits, wallet_balance, created_at
+       FROM users
+       WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $2
+       LIMIT 1`,
+      [cleanPhone, last8]
     );
     if (result.rows.length === 0) {
-      res.status(401).json({ error: 'Identifiants incorrects.' });
+      res.status(401).json({ error: 'Numéro ou mot de passe incorrect.' });
       return;
     }
     const user = result.rows[0];
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
-      res.status(401).json({ error: 'Identifiants incorrects.' });
+      res.status(401).json({ error: 'Numéro ou mot de passe incorrect.' });
       return;
     }
     const effectiveRole: UserRole = isFounderPhone(user.phone) ? 'super_admin' : user.role;
@@ -254,7 +307,9 @@ app.post('/api/auth/login', async (req, res: Response) => {
 app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, full_name, phone, city, role, is_verified, subscription_tier, subscription_expires_at, rfq_credits, wallet_balance, created_at
+      `SELECT id, full_name, phone, city, role, is_verified, subscription_tier,
+              subscription_status, subscription_plan, subscription_expires_at,
+              rfq_credits, wallet_balance, created_at
        FROM users WHERE id = $1`,
       [req.user!.userId]
     );
@@ -335,7 +390,8 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
   try {
     const result = await pool.query(
       `SELECT p.*, u.full_name AS seller_name, u.phone AS seller_phone,
-              u.city AS seller_city, u.is_verified AS seller_verified
+              u.city AS seller_city, u.is_verified AS seller_verified,
+              COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
        FROM products p
        JOIN users u ON u.id = p.seller_id
        WHERE ${conditions.join(' AND ')}
@@ -345,21 +401,31 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
     );
     const items = result.rows.map((row) => ({
       ...row,
+      whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
       wholesale_price: canSeeWholesale || row.seller_id === req.user?.userId ? row.wholesale_price : null,
       moq: canSeeWholesale || row.seller_id === req.user?.userId ? row.moq : 1,
     }));
-    res.json(items);
+    res.status(200).json(items);
   } catch (err) {
     console.error('GET /api/products error:', err);
-    res.status(500).json({ error: 'Impossible de charger le catalogue.' });
+    res.status(500).json({ error: 'Impossible de charger les produits.' });
   }
 });
 
 app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) => {
-  const { title, category, description, image_url, unit_price, wholesale_price, moq, stock_qty } =
-    req.body;
+  const {
+    title,
+    category,
+    description,
+    image_url,
+    whatsapp_phone,
+    unit_price,
+    wholesale_price,
+    moq,
+    stock_qty,
+  } = req.body;
   if (!title || !category || !unit_price || Number(unit_price) <= 0 || stock_qty === undefined) {
-    res.status(400).json({ error: 'Titre, catégorie, prix unitaire et stock valides requis.' });
+    res.status(400).json({ error: 'Nom, catégorie, prix et stock valides requis.' });
     return;
   }
   if (image_url && !isSafeHttpUrl(String(image_url))) {
@@ -369,36 +435,53 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
 
   try {
     const uRes = await pool.query(
-      `SELECT role, subscription_tier, subscription_expires_at FROM users WHERE id = $1`,
+      `SELECT phone, role, subscription_tier, subscription_status, subscription_expires_at
+       FROM users WHERE id = $1`,
       [req.user!.userId]
     );
+    if (uRes.rows.length === 0) {
+      res.status(404).json({ error: 'Compte introuvable.' });
+      return;
+    }
     const user = uRes.rows[0];
-    const isProActive =
-      user.subscription_tier === 'pro' &&
-      (!user.subscription_expires_at || new Date(user.subscription_expires_at) > new Date());
+    const isSeller = user.role === 'merchant' || user.role === 'wholesaler';
+    const isExpiredByDate =
+      user.subscription_expires_at && new Date(user.subscription_expires_at).getTime() < Date.now();
+    const isSubActive =
+      !isExpiredByDate &&
+      (user.subscription_status === 'active' || user.subscription_status === 'trial');
 
-    if (!isProActive && user.role !== 'super_admin') {
-      const limit = FREE_LISTING_LIMITS[user.role] ?? 3;
+    if (isSeller && !isSubActive) {
+      res.status(403).json({
+        error: 'Votre abonnement vendeur a expiré. Contactez BABAKO pour activer votre formule Mensuelle ou Annuelle.',
+      });
+      return;
+    }
+
+    if (user.role === 'individual') {
+      const limit = FREE_LISTING_LIMITS.individual ?? 3;
       const countRes = await pool.query(
         `SELECT COUNT(*)::int AS total FROM products WHERE seller_id = $1 AND is_active = TRUE`,
         [req.user!.userId]
       );
       if (countRes.rows[0].total >= limit) {
         res.status(403).json({
-          error: `Limite atteinte (${limit} annonces actives gratuites pour votre profil). Passez au plan Pro.`,
+          error: `Limite atteinte (${limit} annonces actives gratuites pour un compte Particulier).`,
         });
         return;
       }
     }
 
-    const canSetWholesale = user.role === 'wholesaler' || user.role === 'super_admin';
+    const canSetWholesale =
+      user.role === 'merchant' || user.role === 'wholesaler' || user.role === 'super_admin';
     const safeWholesale = canSetWholesale && wholesale_price ? Number(wholesale_price) : null;
     const safeMoq = canSetWholesale ? Math.max(1, Math.floor(Number(moq || 1))) : 1;
     const safeStock = Math.max(0, Math.floor(Number(stock_qty)));
+    const safeWhatsapp = normalizePhone(String(whatsapp_phone || user.phone || ''));
 
     const inserted = await pool.query(
-      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, unit_price, wholesale_price, moq, stock_qty, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, moq, stock_qty, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING *`,
       [
         req.user!.userId,
@@ -407,6 +490,7 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
         String(category).trim(),
         String(description || '').trim(),
         String(image_url || '').trim(),
+        safeWhatsapp,
         Math.round(Number(unit_price)),
         safeWholesale ? Math.round(safeWholesale) : null,
         safeMoq,
@@ -461,7 +545,8 @@ app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
       `SELECT c.id, c.product_id, c.quantity, p.title, p.image_url, p.unit_price, p.wholesale_price,
-              p.moq, p.stock_qty, p.seller_role, u.full_name AS seller_name, u.city AS seller_city
+              p.moq, p.stock_qty, p.seller_role, u.full_name AS seller_name, u.city AS seller_city,
+              u.phone AS seller_phone, COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
        FROM cart_items c
        JOIN products p ON p.id = c.product_id
        JOIN users u ON u.id = p.seller_id
@@ -598,7 +683,9 @@ app.get('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
       `SELECT o.*, p.title AS product_title, p.image_url AS product_image,
-              b.full_name AS buyer_name, s.full_name AS seller_name, s.city AS seller_city
+              b.full_name AS buyer_name, b.phone AS buyer_phone,
+              s.full_name AS seller_name, s.phone AS seller_phone, s.city AS seller_city,
+              COALESCE(NULLIF(p.whatsapp_phone, ''), s.phone) AS whatsapp_phone
        FROM orders o
        JOIN products p ON p.id = o.product_id
        JOIN users b ON b.id = o.buyer_id
@@ -933,15 +1020,6 @@ app.post('/api/rfq/offers/:id/unlock', requireAuth, async (req: AuthRequest, res
 });
 
 app.listen(PORT, () => {
-  const cinetPayReady = Boolean(
-    process.env.CINETPAY_API_KEY &&
-      process.env.CINETPAY_SITE_ID &&
-      process.env.CINETPAY_SECRET_KEY
-  );
-  console.log(`BABAKO Production API active sur le port ${PORT}`);
-  if (!cinetPayReady) {
-    console.warn(
-      'CinetPay non configuré (CINETPAY_API_KEY / CINETPAY_SITE_ID / CINETPAY_SECRET_KEY manquantes) — le serveur fonctionne normalement en mode attente paiement.'
-    );
-  }
+  console.log(`BABAKO API active sur le port ${PORT}`);
+  void ensureSchemaMigrations();
 });

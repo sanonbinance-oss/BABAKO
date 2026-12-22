@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +56,7 @@ import com.example.data.FasoConstants
 import com.example.data.UserRole
 import com.example.data.formatFcfa
 import com.example.data.isValidHttpUrl
+import com.example.data.openWhatsAppChat
 import com.example.data.local.CartItemEntity
 import com.example.data.local.GroupOrderEntity
 import com.example.data.local.ProductEntity
@@ -153,27 +155,6 @@ fun BoostedBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ConnectionStatusPill(isConnected: Boolean, modifier: Modifier = Modifier) {
-    val dot = if (isConnected) FasoGreen else FasoAmber
-    val bg = dot.copy(alpha = 0.22f)
-    Surface(modifier = modifier, color = bg, shape = RoundedCornerShape(999.dp)) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dot))
-            Text(
-                text = if (isConnected) "PostgreSQL Live" else "Hors ligne",
-                style = MaterialTheme.typography.labelSmall,
-                color = FasoWhite,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
 fun QuantityStepper(
     value: Int,
     minValue: Int = 1,
@@ -214,7 +195,6 @@ fun EscrowOrderSheet(
     val applyWholesale = canSeeWholesale && product.wholesalePrice != null && quantity >= product.moq
     val unitPrice = if (applyWholesale) product.wholesalePrice!! else product.unitPrice
     val subtotal = unitPrice * quantity
-    val commission = (subtotal * FasoConstants.COMMISSION_RATE).roundToInt()
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = FasoWhite) {
         Column(
@@ -224,7 +204,7 @@ fun EscrowOrderSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Commander (Escrow CinetPay)", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            Text("Commander ce produit", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
             Text(product.title, style = MaterialTheme.typography.bodyMedium, color = FasoSlate, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             Row(
@@ -257,11 +237,7 @@ fun EscrowOrderSheet(
                         Text(formatFcfa(unitPrice), style = MaterialTheme.typography.titleSmall, color = FasoNavy)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Commission plateforme (3%)", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
-                        Text(formatFcfa(commission), style = MaterialTheme.typography.bodySmall, color = FasoSlate)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Total à sécuriser", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
+                        Text("Total estimé", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
                         Text(formatFcfa(subtotal), style = MaterialTheme.typography.titleLarge, color = FasoOrangeDark)
                     }
                 }
@@ -270,7 +246,7 @@ fun EscrowOrderSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = FasoGreen, modifier = Modifier.size(18.dp))
                 Text(
-                    "Transaction SQL ACID : le stock est vérifié et réservé. Les fonds passent en Escrow dès validation du webhook Mobile Money.",
+                    "Paiement direct avec le fournisseur (à la livraison ou par Mobile Money).",
                     style = MaterialTheme.typography.bodySmall,
                     color = FasoSlate
                 )
@@ -283,7 +259,7 @@ fun EscrowOrderSheet(
                 shape = RoundedCornerShape(14.dp),
                 enabled = product.stockQty >= 1
             ) {
-                Text("Créer la commande (${formatFcfa(subtotal)})", color = FasoWhite)
+                Text("Confirmer la commande (${formatFcfa(subtotal)})", color = FasoWhite)
             }
         }
     }
@@ -297,6 +273,7 @@ fun CartBottomSheet(
     onRemoveItem: (String) -> Unit,
     onCheckout: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val total = items.sumOf { item ->
         val u = if (item.wholesalePrice != null && item.quantity >= item.moq) item.wholesalePrice else item.unitPrice
@@ -333,7 +310,7 @@ fun CartBottomSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.title, style = MaterialTheme.typography.titleSmall, color = FasoNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val u = if (item.wholesalePrice != null && item.quantity >= item.moq) item.wholesalePrice else item.unitPrice
-                                Text("${item.quantity} × ${formatFcfa(u)}", style = MaterialTheme.typography.bodySmall, color = FasoOrangeDark)
+                                Text("${item.quantity} × ${formatFcfa(u)} • ${item.sellerName}", style = MaterialTheme.typography.bodySmall, color = FasoOrangeDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(onClick = { onRemoveItem(item.productId) }) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Retirer", tint = FasoRed)
@@ -352,7 +329,30 @@ fun CartBottomSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Valider le panier en Escrow", color = FasoWhite)
+                    Text("Passer la commande", color = FasoWhite)
+                }
+                val firstSellerPhone = items.firstOrNull {
+                    it.whatsappPhone.isNotBlank() || it.sellerPhone.isNotBlank()
+                }?.let { it.whatsappPhone.ifBlank { it.sellerPhone } }
+                if (!firstSellerPhone.isNullOrBlank()) {
+                    Button(
+                        onClick = {
+                            val lines = items.joinToString("\n") { item ->
+                                val u = if (item.wholesalePrice != null && item.quantity >= item.moq) item.wholesalePrice else item.unitPrice
+                                "- ${item.quantity}x ${item.title} (${formatFcfa(u * item.quantity)})"
+                            }
+                            openWhatsAppChat(
+                                context,
+                                firstSellerPhone,
+                                "Bonjour, je souhaite commander sur BABAKO :\n$lines\nTotal estimé : ${formatFcfa(total)}"
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("whatsapp_cart_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = FasoGreen),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Commander sur WhatsApp", color = FasoWhite)
+                    }
                 }
             }
         }

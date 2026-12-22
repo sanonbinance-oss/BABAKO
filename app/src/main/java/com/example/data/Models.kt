@@ -57,6 +57,7 @@ object FasoConstants {
     )
 
     val DEFAULT_API_URL: String = BuildConfig.BASE_URL
+    const val SUPPORT_WHATSAPP_PHONE = "+22607452674"
     const val BOOST_PRICE_FCFA = 1500
     const val PRO_PLAN_PRICE_FCFA = 10000
     const val RFQ_PACK_PRICE_FCFA = 2500
@@ -64,10 +65,10 @@ object FasoConstants {
 
     const val PRIVACY_POLICY_TEXT =
         "Politique de Confidentialité — BABAKO\n\n" +
-            "1. Données collectées : nom complet, numéro de téléphone, ville, rôle commercial, annonces, commandes Escrow et historique de portefeuille.\n\n" +
-            "2. Finalité : mise en relation directe acheteurs/vendeurs, sécurisation des paiements Mobile Money (CinetPay : Orange Money & Moov Money) en Escrow, et suivi des livraisons au Burkina Faso.\n\n" +
-            "3. Sécurité : mots de passe chiffrés (bcrypt), communications HTTPS chiffrées, accès aux images via le sélecteur Android sans permission de stockage étendue.\n\n" +
-            "4. Vos droits : vous pouvez supprimer définitivement votre compte et vos données personnelles à tout moment depuis l'onglet Compte (« Supprimer définitivement mon compte »), sous réserve qu'aucune commande Escrow active ne soit en cours."
+            "1. Données collectées : nom complet, numéro de téléphone, ville ou quartier, profil commercial, annonces et historique de commandes.\n\n" +
+            "2. Finalité : mise en relation directe entre acheteurs, commerçants et grossistes au Burkina Faso, gestion des abonnements vendeurs et contact direct via WhatsApp.\n\n" +
+            "3. Sécurité : vos mots de passe et codes PIN sont chiffrés, toutes les communications sont protégées et l'accès aux photos utilise le sélecteur sécurisé d'Android.\n\n" +
+            "4. Vos droits : vous pouvez supprimer définitivement votre compte et vos données à tout moment depuis l'onglet Compte."
 }
 
 fun formatFcfa(amount: Int): String {
@@ -78,6 +79,13 @@ fun formatFcfa(amount: Int): String {
 fun formatFcfaLong(amount: Long): String {
     val formatter = NumberFormat.getNumberInstance(Locale.FRANCE)
     return "${formatter.format(amount)} FCFA"
+}
+
+fun formatShortDate(isoDate: String?): String {
+    if (isoDate.isNullOrBlank()) return ""
+    val datePart = isoDate.take(10)
+    val parts = datePart.split("-")
+    return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else datePart
 }
 
 fun isValidHttpUrl(url: String?): Boolean {

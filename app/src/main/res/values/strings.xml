@@ -11,6 +11,5 @@
     <string name="verified_wholesaler">Grossiste Vérifié</string>
     <string name="badge_boosted">Boosté</string>
     <string name="badge_pro">PRO</string>
-    <string name="mode_offline_fallback">Mode local actif</string>
-    <string name="mode_api_connected">API PostgreSQL connectée</string>
+    <string name="loading_products">Chargement des produits…</string>
 </resources>

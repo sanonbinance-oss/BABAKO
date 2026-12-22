@@ -13,6 +13,8 @@ data class UserEntity(
     val isVerified: Boolean = false,
     val isSuperAdmin: Boolean = false,
     val subscriptionTier: String = "free",
+    val subscriptionStatus: String = "trial", // "trial" | "active" | "expired"
+    val subscriptionPlan: String = "trial",   // "trial" | "mensuel" | "annuel"
     val subscriptionExpiresAt: String? = null,
     val rfqCredits: Int = 0,
     val walletBalance: Int = 0
@@ -24,6 +26,7 @@ data class ProductEntity(
     val sellerId: String,
     val sellerName: String,
     val sellerPhone: String,
+    val whatsappPhone: String = "",
     val sellerCity: String,
     val sellerRole: String,
     val sellerVerified: Boolean,
@@ -51,7 +54,9 @@ data class CartItemEntity(
     val stockQty: Int,
     val sellerRole: String,
     val sellerName: String,
-    val sellerCity: String
+    val sellerCity: String,
+    val sellerPhone: String = "",
+    val whatsappPhone: String = ""
 )
 
 @Entity(tableName = "cached_group_orders")
@@ -76,8 +81,11 @@ data class OrderEntity(
     @PrimaryKey val id: String,
     val buyerId: String,
     val buyerName: String,
+    val buyerPhone: String = "",
     val sellerId: String,
     val sellerName: String,
+    val sellerPhone: String = "",
+    val whatsappPhone: String = "",
     val productId: String,
     val productTitle: String,
     val productImage: String,

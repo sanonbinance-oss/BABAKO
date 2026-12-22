@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.data.local.CartItemEntity
 import com.example.data.local.FasoGrosDao
 import com.example.data.local.GroupOrderEntity
@@ -17,7 +18,10 @@ import com.example.data.local.RfqRequestEntity
 import com.example.data.local.UserEntity
 import com.example.data.remote.AddToCartRequestDto
 import com.example.data.remote.AdminDisputeDto
+import com.example.data.remote.AdminProductModerationRequestDto
 import com.example.data.remote.AdminStatsDto
+import com.example.data.remote.AdminSubscriptionRequestDto
+import com.example.data.remote.AdminUserDto
 import com.example.data.remote.ApiClientFactory
 import com.example.data.remote.ConfirmDeliveryRequestDto
 import com.example.data.remote.CreateGroupOrderRequestDto
@@ -40,7 +44,6 @@ import com.example.data.remote.VerifyWholesalerRequestDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -51,28 +54,28 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 
-private val Context.prodDataStore by preferencesDataStore(name = "fasogros_prod_prefs")
+private val Context.prodDataStore by preferencesDataStore(name = "babako_session_prefs")
+
+data class AdminDashboardPayload(
+    val stats: AdminStatsDto,
+    val users: List<AdminUserDto>,
+    val products: List<ProductDto>,
+    val pendingWholesalers: List<UserDto>,
+    val disputes: List<AdminDisputeDto>
+)
 
 class FasoGrosRepository(
     private val context: Context,
     private val dao: FasoGrosDao
 ) {
     private object Keys {
-        val API_BASE_URL = stringPreferencesKey("api_base_url")
         val JWT_TOKEN = stringPreferencesKey("jwt_token")
     }
 
     @Volatile
     private var cachedToken: String? = null
 
-    @Volatile
-    private var cachedBaseUrl: String = FasoConstants.DEFAULT_API_URL
-
-    private var api: FasoGrosApiService = ApiClientFactory.create(cachedBaseUrl) { cachedToken }
-
-    val apiBaseUrl: Flow<String> = context.prodDataStore.data.map { prefs ->
-        prefs[Keys.API_BASE_URL] ?: FasoConstants.DEFAULT_API_URL
-    }
+    private val api: FasoGrosApiService = ApiClientFactory.create(BuildConfig.BASE_URL) { cachedToken }
 
     val currentUser: Flow<UserEntity?> = dao.observeCurrentUser()
     val products: Flow<List<ProductEntity>> = dao.observeProducts()
@@ -85,136 +88,129 @@ class FasoGrosRepository(
     suspend fun initializeSession() = withContext(Dispatchers.IO) {
         val prefs = context.prodDataStore.data.first()
         cachedToken = prefs[Keys.JWT_TOKEN]
-        cachedBaseUrl = prefs[Keys.API_BASE_URL] ?: FasoConstants.DEFAULT_API_URL
-        api = ApiClientFactory.create(cachedBaseUrl) { cachedToken }
-    }
-
-    suspend fun updateBaseUrl(newUrl: String): AppResult<Boolean> = withContext(Dispatchers.IO) {
-        val clean = newUrl.trim().ifEmpty { FasoConstants.DEFAULT_API_URL }
-        if (!isValidHttpUrl(clean)) {
-            return@withContext AppResult.Error("URL invalide (utilisez http:// ou https://).")
-        }
-        val normalized = if (clean.endsWith("/")) clean else "$clean/"
-        cachedBaseUrl = normalized
-        context.prodDataStore.edit { it[Keys.API_BASE_URL] = normalized }
-        api = ApiClientFactory.create(normalized) { cachedToken }
-        checkHealth()
-    }
-
-    suspend fun checkHealth(): AppResult<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            val res = api.checkHealth()
-            AppResult.Success(res.status == "ok")
-        } catch (e: Exception) {
-            AppResult.Error(parseError(e))
-        }
     }
 
     suspend fun refreshAll(): AppResult<Unit> = withContext(Dispatchers.IO) {
         try {
+            // Priorité absolue : chargement du catalogue produits
             val fetchedProducts = api.getProducts()
             dao.replaceProducts(fetchedProducts.map { it.toEntity() })
 
-            val fetchedGroups = api.getGroupOrders()
-            dao.replaceGroupOrders(fetchedGroups.map {
-                GroupOrderEntity(
-                    id = it.id,
-                    productId = it.productId,
-                    productTitle = it.productTitle,
-                    productImage = it.productImage,
-                    unitPrice = it.unitPrice,
-                    wholesalePrice = it.wholesalePrice ?: it.unitPrice,
-                    sellerName = it.sellerName,
-                    sellerCity = it.sellerCity,
-                    creatorName = it.creatorName,
-                    targetQty = it.targetQty,
-                    currentQty = it.currentQty,
-                    status = it.status,
-                    expiresAt = it.expiresAt
-                )
-            })
+            // Chargements secondaires tolérants aux erreurs temporaires
+            runCatching { api.getGroupOrders() }.onSuccess { fetchedGroups ->
+                dao.replaceGroupOrders(fetchedGroups.map {
+                    GroupOrderEntity(
+                        id = it.id,
+                        productId = it.productId,
+                        productTitle = it.productTitle,
+                        productImage = it.productImage,
+                        unitPrice = it.unitPrice,
+                        wholesalePrice = it.wholesalePrice ?: it.unitPrice,
+                        sellerName = it.sellerName,
+                        sellerCity = it.sellerCity,
+                        creatorName = it.creatorName,
+                        targetQty = it.targetQty,
+                        currentQty = it.currentQty,
+                        status = it.status,
+                        expiresAt = it.expiresAt
+                    )
+                })
+            }
 
             if (!cachedToken.isNullOrBlank()) {
                 val me = api.getMe()
                 dao.saveUser(me.toEntity())
 
-                val cart = api.getCart()
-                dao.replaceCart(cart.map {
-                    CartItemEntity(
-                        productId = it.productId,
-                        quantity = it.quantity,
-                        title = it.title,
-                        imageUrl = it.imageUrl,
-                        unitPrice = it.unitPrice,
-                        wholesalePrice = it.wholesalePrice,
-                        moq = it.moq,
-                        stockQty = it.stockQty,
-                        sellerRole = it.sellerRole,
-                        sellerName = it.sellerName,
-                        sellerCity = it.sellerCity
-                    )
-                })
+                runCatching { api.getCart() }.onSuccess { cart ->
+                    dao.replaceCart(cart.map {
+                        CartItemEntity(
+                            productId = it.productId,
+                            quantity = it.quantity,
+                            title = it.title,
+                            imageUrl = it.imageUrl,
+                            unitPrice = it.unitPrice,
+                            wholesalePrice = it.wholesalePrice,
+                            moq = it.moq,
+                            stockQty = it.stockQty,
+                            sellerRole = it.sellerRole,
+                            sellerName = it.sellerName,
+                            sellerCity = it.sellerCity,
+                            sellerPhone = it.sellerPhone,
+                            whatsappPhone = it.whatsappPhone.ifBlank { it.sellerPhone }
+                        )
+                    })
+                }
 
-                val ordersDto = api.getOrders()
-                dao.replaceOrders(ordersDto.map {
-                    OrderEntity(
-                        id = it.id,
-                        buyerId = it.buyerId,
-                        buyerName = it.buyerName,
-                        sellerId = it.sellerId,
-                        sellerName = it.sellerName,
-                        productId = it.productId,
-                        productTitle = it.productTitle,
-                        productImage = it.productImage,
-                        groupOrderId = it.groupOrderId,
-                        quantity = it.quantity,
-                        totalAmount = it.totalAmount,
-                        commissionAmount = it.commissionAmount,
-                        paymentReference = it.paymentReference,
-                        escrowStatus = it.escrowStatus,
-                        deliveryCode = it.deliveryCode,
-                        shippingCompany = it.shippingCompany,
-                        trackingReceiptUrl = it.trackingReceiptUrl,
-                        createdAt = it.createdAt
-                    )
-                })
-
-                if (me.role != "individual") {
-                    val rfqs = api.getRfqs()
-                    val reqEntities = rfqs.map {
-                        RfqRequestEntity(
+                runCatching { api.getOrders() }.onSuccess { ordersDto ->
+                    dao.replaceOrders(ordersDto.map {
+                        OrderEntity(
                             id = it.id,
                             buyerId = it.buyerId,
                             buyerName = it.buyerName,
                             buyerPhone = it.buyerPhone,
-                            title = it.title,
-                            desiredQty = it.desiredQty,
-                            targetCity = it.targetCity,
-                            status = it.status,
+                            sellerId = it.sellerId,
+                            sellerName = it.sellerName,
+                            sellerPhone = it.sellerPhone,
+                            whatsappPhone = it.whatsappPhone.ifBlank { it.sellerPhone },
+                            productId = it.productId,
+                            productTitle = it.productTitle,
+                            productImage = it.productImage,
+                            groupOrderId = it.groupOrderId,
+                            quantity = it.quantity,
+                            totalAmount = it.totalAmount,
+                            commissionAmount = it.commissionAmount,
+                            paymentReference = it.paymentReference,
+                            escrowStatus = it.escrowStatus,
+                            deliveryCode = it.deliveryCode,
+                            shippingCompany = it.shippingCompany,
+                            trackingReceiptUrl = it.trackingReceiptUrl,
                             createdAt = it.createdAt
                         )
-                    }
-                    val offerEntities = rfqs.flatMap { r ->
-                        r.offers.map { o ->
-                            RfqOfferEntity(
-                                id = o.id,
-                                rfqId = o.rfqId,
-                                wholesalerId = o.wholesalerId,
-                                wholesalerName = o.wholesalerName,
-                                wholesalerVerified = o.wholesalerVerified,
-                                proposedPrice = o.proposedPrice,
-                                deliveryDelay = o.deliveryDelay,
-                                isUnlocked = o.isUnlocked
+                    })
+                }
+
+                if (me.role != "individual") {
+                    runCatching { api.getRfqs() }.onSuccess { rfqs ->
+                        val reqEntities = rfqs.map {
+                            RfqRequestEntity(
+                                id = it.id,
+                                buyerId = it.buyerId,
+                                buyerName = it.buyerName,
+                                buyerPhone = it.buyerPhone,
+                                title = it.title,
+                                desiredQty = it.desiredQty,
+                                targetCity = it.targetCity,
+                                status = it.status,
+                                createdAt = it.createdAt
                             )
                         }
+                        val offerEntities = rfqs.flatMap { r ->
+                            r.offers.map { o ->
+                                RfqOfferEntity(
+                                    id = o.id,
+                                    rfqId = o.rfqId,
+                                    wholesalerId = o.wholesalerId,
+                                    wholesalerName = o.wholesalerName,
+                                    wholesalerVerified = o.wholesalerVerified,
+                                    proposedPrice = o.proposedPrice,
+                                    deliveryDelay = o.deliveryDelay,
+                                    isUnlocked = o.isUnlocked
+                                )
+                            }
+                        }
+                        dao.replaceRfqs(reqEntities, offerEntities)
                     }
-                    dao.replaceRfqs(reqEntities, offerEntities)
                 } else {
                     dao.clearRfqOffers()
                     dao.clearRfqRequests()
                 }
             }
             AppResult.Success(Unit)
+        } catch (e: HttpException) {
+            if (e.code() == 401) {
+                logout()
+            }
+            AppResult.Error(parseError(e))
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }
@@ -228,10 +224,17 @@ class FasoGrosRepository(
         role: String
     ): AppResult<UserEntity> = withContext(Dispatchers.IO) {
         try {
-            val res = api.register(RegisterRequestDto(fullName.trim(), phone.trim(), password, city, role))
+            val res = api.register(
+                RegisterRequestDto(fullName.trim(), phone.trim(), password, city.trim(), role)
+            )
             persistAuth(res.token, res.user)
             refreshAll()
-            AppResult.Success(res.user.toEntity(), "Compte créé avec succès !")
+            val welcome = if (res.user.role == "merchant" || res.user.role == "wholesaler") {
+                "Bienvenue ${res.user.fullName} ! Votre essai gratuit de 7 jours est actif."
+            } else {
+                "Compte créé avec succès. Bienvenue sur BABAKO !"
+            }
+            AppResult.Success(res.user.toEntity(), welcome)
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }
@@ -294,6 +297,7 @@ class FasoGrosRepository(
         category: String,
         description: String,
         imageUrl: String,
+        whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
         moq: Int,
@@ -306,6 +310,7 @@ class FasoGrosRepository(
                     category = category,
                     description = description.trim(),
                     imageUrl = imageUrl.trim(),
+                    whatsappPhone = whatsappPhone.trim(),
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
                     moq = moq,
@@ -313,7 +318,7 @@ class FasoGrosRepository(
                 )
             )
             refreshAll()
-            AppResult.Success(Unit, "Annonce publiée avec succès !")
+            AppResult.Success(Unit, "Produit publié avec succès !")
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }
@@ -356,14 +361,17 @@ class FasoGrosRepository(
             try {
                 val res = api.createOrder(CreateOrderRequestDto(item.productId, item.quantity))
                 refs.add(res.paymentReference)
-                api.removeFromCart(item.productId)
+                runCatching { api.removeFromCart(item.productId) }
             } catch (e: Exception) {
                 refreshAll()
                 return@withContext AppResult.Error(parseError(e))
             }
         }
         refreshAll()
-        AppResult.Success(refs.joinToString(", "), "Commande(s) créée(s) — Réf : ${refs.first()}")
+        AppResult.Success(
+            refs.joinToString(", "),
+            "Commande enregistrée ! Finalisez la livraison avec le vendeur sur WhatsApp."
+        )
     }
 
     suspend fun createOrder(productId: String, qty: Int, groupOrderId: String? = null): AppResult<String> =
@@ -373,7 +381,7 @@ class FasoGrosRepository(
                 refreshAll()
                 AppResult.Success(
                     res.paymentReference,
-                    "Commande en attente de paiement Mobile Money. Réf : ${res.paymentReference}"
+                    "Commande enregistrée ! Contactez le fournisseur sur WhatsApp pour la livraison."
                 )
             } catch (e: Exception) {
                 AppResult.Error(parseError(e))
@@ -385,9 +393,9 @@ class FasoGrosRepository(
             try {
                 val res = api.initCinetPayPayment(InitiatePaymentRequestDto(purpose, targetId))
                 val msg = if (res.configured && !res.paymentUrl.isNullOrBlank()) {
-                    "Paiement CinetPay initialisé : ${res.paymentReference}"
+                    "Paiement prêt : ${res.paymentReference}"
                 } else {
-                    "Intention créée (${res.paymentReference}). CinetPay en attente des clés API."
+                    "Demande enregistrée. Vous pouvez finaliser directement via WhatsApp."
                 }
                 AppResult.Success(res, msg)
             } catch (e: Exception) {
@@ -441,7 +449,7 @@ class FasoGrosRepository(
         try {
             api.disputeOrder(orderId)
             refreshAll()
-            AppResult.Success(Unit, "Litige ouvert. Les fonds restent gelés jusqu'à arbitrage.")
+            AppResult.Success(Unit, "Signalement envoyé à l'équipe BABAKO.")
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }
@@ -478,13 +486,55 @@ class FasoGrosRepository(
     }
 
     // Super-Admin actions
-    suspend fun fetchAdminDashboard(): AppResult<Triple<AdminStatsDto, List<UserDto>, List<AdminDisputeDto>>> =
+    suspend fun fetchAdminDashboard(): AppResult<AdminDashboardPayload> = withContext(Dispatchers.IO) {
+        try {
+            val stats = api.getAdminStats()
+            val users = api.getAdminUsers()
+            val products = api.getAdminProducts()
+            val pending = runCatching { api.getPendingWholesalers() }.getOrDefault(emptyList())
+            val disputes = runCatching { api.getAdminDisputes() }.getOrDefault(emptyList())
+            AppResult.Success(
+                AdminDashboardPayload(
+                    stats = stats,
+                    users = users,
+                    products = products,
+                    pendingWholesalers = pending,
+                    disputes = disputes
+                )
+            )
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun updateUserSubscription(userId: String, action: String): AppResult<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                val stats = api.getAdminStats()
-                val pending = api.getPendingWholesalers()
-                val disputes = api.getAdminDisputes()
-                AppResult.Success(Triple(stats, pending, disputes))
+                val res = api.updateUserSubscription(userId, AdminSubscriptionRequestDto(action))
+                refreshAll()
+                AppResult.Success(Unit, res.message ?: "Abonnement mis à jour.")
+            } catch (e: Exception) {
+                AppResult.Error(parseError(e))
+            }
+        }
+
+    suspend fun moderateProduct(productId: String, isActive: Boolean): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val res = api.moderateProduct(productId, AdminProductModerationRequestDto(isActive))
+                refreshAll()
+                AppResult.Success(Unit, res.message ?: "Produit mis à jour.")
+            } catch (e: Exception) {
+                AppResult.Error(parseError(e))
+            }
+        }
+
+    suspend fun deleteAdminProduct(productId: String): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val res = api.deleteAdminProduct(productId)
+                refreshAll()
+                AppResult.Success(Unit, res.message ?: "Produit supprimé.")
             } catch (e: Exception) {
                 AppResult.Error(parseError(e))
             }
@@ -506,7 +556,7 @@ class FasoGrosRepository(
             try {
                 val res = api.resolveDispute(orderId, ResolveDisputeRequestDto(resolution))
                 refreshAll()
-                AppResult.Success(Unit, res.message ?: "Litige arbitré.")
+                AppResult.Success(Unit, res.message ?: "Décision enregistrée.")
             } catch (e: Exception) {
                 AppResult.Error(parseError(e))
             }
@@ -522,14 +572,14 @@ class FasoGrosRepository(
         is HttpException -> {
             val raw = e.response()?.errorBody()?.string()
             try {
-                if (!raw.isNullOrBlank()) JSONObject(raw).optString("error", "Erreur serveur (${e.code()})")
-                else "Erreur serveur (${e.code()})"
+                if (!raw.isNullOrBlank()) JSONObject(raw).optString("error", "Une erreur est survenue. Veuillez réessayer.")
+                else "Une erreur est survenue. Veuillez réessayer."
             } catch (_: Exception) {
-                "Erreur serveur (${e.code()})"
+                "Une erreur est survenue. Veuillez réessayer."
             }
         }
-        is SocketTimeoutException -> "Délai dépassé (60s) : le serveur BABAKO est peut-être en cours de réveil sur Render. Réessayez dans un instant."
-        is IOException -> "Serveur BABAKO injoignable ($cachedBaseUrl). Vérifiez votre connexion Internet."
+        is SocketTimeoutException -> "Le service met un instant à répondre. Veuillez réessayer."
+        is IOException -> "Vérifiez votre connexion Internet puis réessayez."
         else -> e.localizedMessage ?: "Une erreur inattendue est survenue."
     }
 
@@ -542,6 +592,8 @@ class FasoGrosRepository(
         isVerified = isVerified,
         isSuperAdmin = isSuperAdmin,
         subscriptionTier = subscriptionTier,
+        subscriptionStatus = subscriptionStatus,
+        subscriptionPlan = subscriptionPlan,
         subscriptionExpiresAt = subscriptionExpiresAt,
         rfqCredits = rfqCredits,
         walletBalance = walletBalance
@@ -552,6 +604,7 @@ class FasoGrosRepository(
         sellerId = sellerId,
         sellerName = sellerName,
         sellerPhone = sellerPhone,
+        whatsappPhone = whatsappPhone.ifBlank { sellerPhone },
         sellerCity = sellerCity,
         sellerRole = sellerRole,
         sellerVerified = sellerVerified,

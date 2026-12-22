@@ -24,16 +24,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -63,7 +64,6 @@ import com.example.ui.FasoUiState
 import com.example.ui.components.BoostedBadge
 import com.example.ui.components.CompactOutlinedButton
 import com.example.ui.components.CompactPrimaryButton
-import com.example.ui.components.ConnectionStatusPill
 import com.example.ui.components.ProductNetworkImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.VerifiedBadge
@@ -129,13 +129,10 @@ fun CatalogScreen(
                                 }
                                 Column {
                                     Text("BABAKO", style = MaterialTheme.typography.headlineSmall, color = FasoWhite)
-                                    ConnectionStatusPill(isConnected = uiState.isBackendConnected)
+                                    Text("Le marché direct du Burkina", style = MaterialTheme.typography.labelSmall, color = FasoWhite.copy(alpha = 0.78f))
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_catalog_button")) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "Synchroniser", tint = FasoWhite)
-                                }
                                 IconButton(onClick = onOpenCart, modifier = Modifier.testTag("open_cart_button")) {
                                     BadgedBox(
                                         badge = {
@@ -254,7 +251,26 @@ fun CatalogScreen(
                 }
             }
 
-            if (uiState.filteredProducts.isEmpty()) {
+            if (uiState.isSyncing && uiState.filteredProducts.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(color = FasoOrange)
+                            Text(
+                                text = "Chargement des produits...",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FasoNavy
+                            )
+                        }
+                    }
+                }
+            } else if (uiState.filteredProducts.isEmpty()) {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
@@ -268,29 +284,20 @@ fun CatalogScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = if (uiState.isBackendConnected) Icons.Rounded.Storefront else Icons.Rounded.CloudOff,
+                                imageVector = Icons.Rounded.Storefront,
                                 contentDescription = null,
                                 tint = FasoOrange,
                                 modifier = Modifier.size(40.dp)
                             )
                             Text(
-                                text = if (uiState.isBackendConnected) "Aucune annonce publiée" else "Serveur PostgreSQL non connecté",
+                                text = "Aucun produit disponible pour le moment",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = FasoNavy
                             )
                             Text(
-                                text = if (uiState.isBackendConnected) {
-                                    "Soyez le premier à publier un produit depuis l'onglet Compte (« + Publier un produit »)."
-                                } else {
-                                    uiState.lastSyncError ?: "Configurez l'URL HTTPS de production ou lancez l'API Backend puis appuyez sur Synchroniser."
-                                },
+                                text = "Revenez bientôt ou publiez votre première annonce depuis l'onglet Compte.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FasoSlate
-                            )
-                            CompactPrimaryButton(
-                                text = "Synchroniser maintenant",
-                                onClick = onRefresh,
-                                containerColor = FasoNavy
                             )
                         }
                     }
@@ -304,10 +311,11 @@ fun CatalogScreen(
                         onOrderClick = { onOrderClick(product) },
                         onGroupClick = { onGroupClick(product) },
                         onWhatsAppClick = {
+                            val targetPhone = product.whatsappPhone.ifBlank { product.sellerPhone }
                             openWhatsAppChat(
                                 context,
-                                product.sellerPhone,
-                                "Bonjour ${product.sellerName}, je suis intéressé par votre annonce BABAKO : ${product.title} (${formatFcfa(product.unitPrice)})."
+                                targetPhone,
+                                "Bonjour ${product.sellerName}, je souhaite commander sur BABAKO : ${product.title} (${formatFcfa(product.unitPrice)})."
                             )
                         },
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -439,7 +447,7 @@ private fun ProdProductCard(
                             onClick = onGroupClick,
                             borderColor = FasoNavy,
                             contentColor = FasoNavy,
-                            modifier = Modifier.weight(0.8f)
+                            modifier = Modifier.weight(0.75f)
                         )
                     }
                     Surface(
@@ -458,16 +466,16 @@ private fun ProdProductCard(
                             )
                         }
                     }
-                    Surface(
-                        onClick = onWhatsAppClick,
-                        shape = RoundedCornerShape(12.dp),
-                        color = FasoGreenSoft,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Chat, contentDescription = "WhatsApp", tint = FasoGreen, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                }
+                Button(
+                    onClick = onWhatsAppClick,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("whatsapp_btn_${product.id}"),
+                    colors = ButtonDefaults.buttonColors(containerColor = FasoGreen),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Chat, contentDescription = null, tint = FasoWhite, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Commander / Discuter sur WhatsApp", color = FasoWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

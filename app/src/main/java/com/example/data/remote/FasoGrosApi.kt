@@ -34,6 +34,8 @@ data class UserDto(
     @Json(name = "is_verified") val isVerified: Boolean = false,
     @Json(name = "is_super_admin") val isSuperAdmin: Boolean = false,
     @Json(name = "subscription_tier") val subscriptionTier: String = "free",
+    @Json(name = "subscription_status") val subscriptionStatus: String = "trial",
+    @Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
     @Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
     @Json(name = "rfq_credits") val rfqCredits: Int = 0,
     @Json(name = "wallet_balance") val walletBalance: Int = 0
@@ -54,6 +56,7 @@ data class ProductDto(
     @Json(name = "seller_id") val sellerId: String,
     @Json(name = "seller_name") val sellerName: String = "",
     @Json(name = "seller_phone") val sellerPhone: String = "",
+    @Json(name = "whatsapp_phone") val whatsappPhone: String = "",
     @Json(name = "seller_city") val sellerCity: String = "",
     @Json(name = "seller_role") val sellerRole: String = "individual",
     @Json(name = "seller_verified") val sellerVerified: Boolean = false,
@@ -74,6 +77,7 @@ data class CreateProductRequestDto(
     val category: String,
     val description: String,
     @Json(name = "image_url") val imageUrl: String,
+    @Json(name = "whatsapp_phone") val whatsappPhone: String = "",
     @Json(name = "unit_price") val unitPrice: Int,
     @Json(name = "wholesale_price") val wholesalePrice: Int?,
     val moq: Int,
@@ -99,7 +103,9 @@ data class CartItemDto(
     @Json(name = "stock_qty") val stockQty: Int = 0,
     @Json(name = "seller_role") val sellerRole: String = "individual",
     @Json(name = "seller_name") val sellerName: String = "",
-    @Json(name = "seller_city") val sellerCity: String = ""
+    @Json(name = "seller_city") val sellerCity: String = "",
+    @Json(name = "seller_phone") val sellerPhone: String = "",
+    @Json(name = "whatsapp_phone") val whatsappPhone: String = ""
 )
 
 data class AddToCartRequestDto(@Json(name = "product_id") val productId: String, val quantity: Int)
@@ -132,8 +138,11 @@ data class OrderDto(
     val id: String,
     @Json(name = "buyer_id") val buyerId: String,
     @Json(name = "buyer_name") val buyerName: String = "",
+    @Json(name = "buyer_phone") val buyerPhone: String = "",
     @Json(name = "seller_id") val sellerId: String,
     @Json(name = "seller_name") val sellerName: String = "",
+    @Json(name = "seller_phone") val sellerPhone: String = "",
+    @Json(name = "whatsapp_phone") val whatsappPhone: String = "",
     @Json(name = "product_id") val productId: String,
     @Json(name = "product_title") val productTitle: String = "",
     @Json(name = "product_image") val productImage: String = "",
@@ -235,10 +244,31 @@ data class AdminStatsDto(
     @Json(name = "total_users") val totalUsers: Int = 0,
     @Json(name = "pending_wholesalers") val pendingWholesalers: Int = 0,
     @Json(name = "pro_users") val proUsers: Int = 0,
+    @Json(name = "active_subscriptions") val activeSubscriptions: Int = 0,
+    @Json(name = "trial_subscriptions") val trialSubscriptions: Int = 0,
+    @Json(name = "expired_subscriptions") val expiredSubscriptions: Int = 0,
+    @Json(name = "active_products") val activeProducts: Int = 0,
     @Json(name = "total_orders") val totalOrders: Int = 0,
     @Json(name = "escrow_held_fcfa") val escrowHeldFcfa: Long = 0,
     @Json(name = "open_disputes") val openDisputes: Int = 0
 )
+
+data class AdminUserDto(
+    val id: String,
+    @Json(name = "full_name") val fullName: String,
+    val phone: String,
+    val city: String,
+    val role: String,
+    @Json(name = "is_verified") val isVerified: Boolean = false,
+    @Json(name = "subscription_status") val subscriptionStatus: String = "trial",
+    @Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
+    @Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
+    @Json(name = "products_count") val productsCount: Int = 0
+)
+
+data class AdminSubscriptionRequestDto(val action: String) // "mensuel" | "annuel" | "trial" | "suspend"
+
+data class AdminProductModerationRequestDto(@Json(name = "is_active") val isActive: Boolean)
 
 data class VerifyWholesalerRequestDto(@Json(name = "is_verified") val isVerified: Boolean = true)
 
@@ -347,6 +377,27 @@ interface FasoGrosApiService {
     @GET("admin/stats")
     suspend fun getAdminStats(): AdminStatsDto
 
+    @GET("admin/users")
+    suspend fun getAdminUsers(): List<AdminUserDto>
+
+    @PATCH("admin/users/{userId}/subscription")
+    suspend fun updateUserSubscription(
+        @Path("userId") userId: String,
+        @Body body: AdminSubscriptionRequestDto
+    ): MessageResponseDto
+
+    @GET("admin/products")
+    suspend fun getAdminProducts(): List<ProductDto>
+
+    @PATCH("admin/products/{productId}")
+    suspend fun moderateProduct(
+        @Path("productId") productId: String,
+        @Body body: AdminProductModerationRequestDto
+    ): MessageResponseDto
+
+    @DELETE("admin/products/{productId}")
+    suspend fun deleteAdminProduct(@Path("productId") productId: String): MessageResponseDto
+
     @GET("admin/pending-wholesalers")
     suspend fun getPendingWholesalers(): List<UserDto>
 
@@ -380,11 +431,43 @@ object ApiClientFactory {
             chain.proceed(req)
         }
 
+        // 1 nouvelle tentative automatique (1 retry) pour absorber le réveil à froid du serveur
+        val coldStartRetryInterceptor = Interceptor { chain ->
+            val request = chain.request()
+            var lastException: java.io.IOException? = null
+            for (attempt in 0..1) {
+                try {
+                    val response = chain.proceed(request)
+                    if (attempt == 0 && response.code in listOf(502, 503, 504)) {
+                        response.close()
+                        try {
+                            Thread.sleep(1500L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        }
+                        continue
+                    }
+                    return@Interceptor response
+                } catch (e: java.io.IOException) {
+                    lastException = e
+                    if (attempt == 0) {
+                        try {
+                            Thread.sleep(1500L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        }
+                    }
+                }
+            }
+            throw lastException ?: java.io.IOException("Connexion indisponible")
+        }
+
         val clientBuilder = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
-            .connectTimeout(60, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .addInterceptor(coldStartRetryInterceptor)
+            .connectTimeout(65, TimeUnit.SECONDS)
+            .readTimeout(65, TimeUnit.SECONDS)
+            .writeTimeout(65, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
 
         if (BuildConfig.DEBUG) {

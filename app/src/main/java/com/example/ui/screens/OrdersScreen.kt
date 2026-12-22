@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,11 +22,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Schedule
@@ -58,12 +60,11 @@ import com.example.data.FasoConstants
 import com.example.data.formatFcfa
 import com.example.data.local.OrderEntity
 import com.example.data.openExternalUrl
+import com.example.data.openWhatsAppChat
 import com.example.ui.FasoUiState
 import com.example.ui.components.CompactOutlinedButton
 import com.example.ui.components.CompactPrimaryButton
 import com.example.ui.components.ProductNetworkImage
-import com.example.ui.theme.FasoAmber
-import com.example.ui.theme.FasoAmberSoft
 import com.example.ui.theme.FasoGreen
 import com.example.ui.theme.FasoGreenDark
 import com.example.ui.theme.FasoGreenSoft
@@ -105,10 +106,10 @@ fun OrdersScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = FasoOrange, modifier = Modifier.size(26.dp))
-                        Text("Commandes & Escrow", style = MaterialTheme.typography.headlineMedium, color = FasoWhite)
+                        Text("Mes Commandes", style = MaterialTheme.typography.headlineMedium, color = FasoWhite)
                     }
                     Text(
-                        "Les fonds Mobile Money restent sécurisés jusqu'à validation du code PIN à 4 chiffres.",
+                        "Finalisez le paiement et la livraison directement avec votre fournisseur sur WhatsApp.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = FasoWhite.copy(alpha = 0.8f)
                     )
@@ -126,7 +127,7 @@ fun OrdersScreen(
                         Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, tint = FasoOrange, modifier = Modifier.size(34.dp))
                             Text("Connectez-vous pour suivre vos commandes", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
-                            Text("Vos commandes Escrow et codes PIN s'affichent ici une fois connecté.", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                            Text("Vos commandes s'affichent ici dès que vous êtes connecté.", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
                         }
                     }
                 }
@@ -140,17 +141,16 @@ fun OrdersScreen(
                     ) {
                         Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = FasoOrange, modifier = Modifier.size(34.dp))
-                            Text("Aucune commande enregistrée", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
-                            Text("Passez votre première commande depuis le Catalogue.", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                            Text("Aucune commande pour le moment", style = MaterialTheme.typography.titleMedium, color = FasoNavy)
+                            Text("Parcourez le Catalogue pour passer votre première commande.", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
                         }
                     }
                 }
             } else {
                 items(uiState.orders, key = { it.id }) { order ->
-                    ProdOrderCard(
+                    DirectOrderCard(
                         order = order,
                         isSeller = order.sellerId == activeUser.id,
-                        onPayOrder = { onPayOrder(order.id) },
                         onShipOrder = { comp, receipt -> onShipOrder(order.id, comp, receipt) },
                         onConfirmPin = { pin -> onConfirmDeliveryPin(order.id, pin) },
                         onDispute = { onReportDispute(order.id) },
@@ -163,10 +163,9 @@ fun OrdersScreen(
 }
 
 @Composable
-private fun ProdOrderCard(
+private fun DirectOrderCard(
     order: OrderEntity,
     isSeller: Boolean,
-    onPayOrder: () -> Unit,
     onShipOrder: (String, String?) -> Unit,
     onConfirmPin: (String) -> Unit,
     onDispute: () -> Unit,
@@ -178,13 +177,15 @@ private fun ProdOrderCard(
     var receiptUrl by remember(order.id) { mutableStateOf("") }
 
     val (label, bg, fg, icon) = when (order.escrowStatus) {
-        "pending_payment" -> OrderBadge("En attente paiement", FasoSurfaceAlt, FasoSlate, Icons.Rounded.Schedule)
-        "held_in_escrow" -> OrderBadge("Bloqué en Escrow", FasoAmberSoft, FasoAmber, Icons.Rounded.Lock)
-        "shipped" -> OrderBadge("Expédié (${order.shippingCompany ?: ""})", FasoWaveSoft, FasoWaveBlue, Icons.Rounded.LocalShipping)
-        "delivered" -> OrderBadge("Livré • Libéré", FasoGreenSoft, FasoGreenDark, Icons.Rounded.CheckCircle)
-        "refunded" -> OrderBadge("Remboursé", FasoWaveSoft, FasoWaveBlue, Icons.Rounded.CheckCircle)
-        else -> OrderBadge("Litige ouvert", FasoRedSoft, FasoRed, Icons.Rounded.ReportProblem)
+        "pending_payment" -> OrderBadge("En attente de confirmation", FasoOrangeSoft, FasoOrangeDark, Icons.Rounded.Schedule)
+        "held_in_escrow" -> OrderBadge("Confirmée", FasoWaveSoft, FasoWaveBlue, Icons.Rounded.CheckCircle)
+        "shipped" -> OrderBadge("Expédiée (${order.shippingCompany ?: ""})", FasoWaveSoft, FasoWaveBlue, Icons.Rounded.LocalShipping)
+        "delivered" -> OrderBadge("Livrée", FasoGreenSoft, FasoGreenDark, Icons.Rounded.CheckCircle)
+        "refunded" -> OrderBadge("Remboursée", FasoSurfaceAlt, FasoSlate, Icons.Rounded.CheckCircle)
+        else -> OrderBadge("Signalée", FasoRedSoft, FasoRed, Icons.Rounded.ReportProblem)
     }
+
+    val contactPhone = if (isSeller) order.buyerPhone else order.whatsappPhone.ifBlank { order.sellerPhone }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -208,7 +209,26 @@ private fun ProdOrderCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(order.productTitle, style = MaterialTheme.typography.titleSmall, color = FasoNavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("${order.quantity} u. • ${formatFcfa(order.totalAmount)}", style = MaterialTheme.typography.titleSmall, color = FasoOrangeDark)
-                    Text(if (isSeller) "Acheteur : ${order.buyerName}" else "Vendeur : ${order.sellerName}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                    Text(if (isSeller) "Acheteur : ${order.buyerName}" else "Fournisseur : ${order.sellerName}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                }
+            }
+
+            if (contactPhone.isNotBlank()) {
+                Button(
+                    onClick = {
+                        openWhatsAppChat(
+                            context,
+                            contactPhone,
+                            "Bonjour ${if (isSeller) order.buyerName else order.sellerName}, au sujet de la commande BABAKO ${order.paymentReference} : ${order.quantity}x ${order.productTitle} (${formatFcfa(order.totalAmount)})."
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = FasoGreen),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Chat, contentDescription = null, tint = FasoWhite, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isSeller) "Contacter l'acheteur sur WhatsApp" else "Finaliser sur WhatsApp", color = FasoWhite)
                 }
             }
 
@@ -222,22 +242,12 @@ private fun ProdOrderCard(
                 )
             }
 
-            if (!isSeller && order.escrowStatus == "pending_payment") {
-                CompactPrimaryButton(
-                    text = "Payer via CinetPay (${formatFcfa(order.totalAmount)})",
-                    onClick = onPayOrder,
-                    containerColor = FasoOrange,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "pay_order_${order.id}"
-                )
-            }
-
             if (!isSeller && order.escrowStatus in listOf("held_in_escrow", "shipped")) {
                 Surface(color = FasoOrangeSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Rounded.Key, contentDescription = null, tint = FasoOrangeDark, modifier = Modifier.size(16.dp))
-                            Text("Votre code PIN :", style = MaterialTheme.typography.bodySmall, color = FasoOrangeDark)
+                            Text("Code de livraison :", style = MaterialTheme.typography.bodySmall, color = FasoOrangeDark)
                         }
                         Text(order.deliveryCode, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = FasoNavy)
                     }
@@ -264,7 +274,7 @@ private fun ProdOrderCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
-                CompactPrimaryButton("Marquer expédié ($carrier)", { onShipOrder(carrier, receiptUrl) }, containerColor = FasoNavy, modifier = Modifier.fillMaxWidth())
+                CompactPrimaryButton("Marquer expédiée ($carrier)", { onShipOrder(carrier, receiptUrl) }, containerColor = FasoNavy, modifier = Modifier.fillMaxWidth())
             }
 
             if (!isSeller && order.escrowStatus in listOf("held_in_escrow", "shipped")) {
@@ -273,7 +283,7 @@ private fun ProdOrderCard(
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = { if (it.length <= 4) pinInput = it.filter(Char::isDigit) },
-                        label = { Text("PIN 4 chiffres") },
+                        label = { Text("Code 4 chiffres") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         modifier = Modifier.weight(1f).testTag("pin_input_${order.id}"),
@@ -286,13 +296,13 @@ private fun ProdOrderCard(
                         colors = ButtonDefaults.buttonColors(containerColor = FasoGreen),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Libérer", color = FasoWhite)
+                        Text("Confirmer", color = FasoWhite)
                     }
                 }
             }
 
             if (order.escrowStatus in listOf("held_in_escrow", "shipped")) {
-                CompactOutlinedButton("Signaler un litige", onDispute, contentColor = FasoRed, modifier = Modifier.fillMaxWidth())
+                CompactOutlinedButton("Signaler un problème", onDispute, contentColor = FasoRed, modifier = Modifier.fillMaxWidth())
             }
         }
     }

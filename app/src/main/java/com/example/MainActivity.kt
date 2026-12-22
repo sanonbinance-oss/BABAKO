@@ -21,7 +21,15 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.RequestQuote
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -31,6 +39,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +104,7 @@ private data class NavItem(
 fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val adminState by vm.adminState.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val orderProduct by vm.selectedProductForOrder.collectAsStateWithLifecycle()
     val groupProduct by vm.selectedProductForGroup.collectAsStateWithLifecycle()
     val groupToJoin by vm.selectedGroupToJoin.collectAsStateWithLifecycle()
@@ -213,9 +223,10 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     onDeleteAccount = vm::deleteAccountPermanently,
                     onCreateProduct = vm::createProductWithOptionalPhoto,
                     onUpdateStock = vm::updateStock,
-                    onInitiatePayment = vm::initiatePayment,
-                    onSaveApiUrl = vm::saveAndTestApiUrl,
                     onLoadAdmin = vm::loadAdminDashboard,
+                    onUpdateSubscription = vm::updateUserSubscription,
+                    onModerateProduct = vm::moderateProduct,
+                    onDeleteProduct = vm::deleteAdminProduct,
                     onVerifyWholesaler = vm::verifyWholesaler,
                     onResolveDispute = vm::resolveDispute
                 )
@@ -254,6 +265,80 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
             groupOrder = group,
             onDismiss = { vm.openJoinGroupSheet(null) },
             onConfirm = { qty -> vm.joinGroupOrder(group, qty) }
+        )
+    }
+
+    updateState.availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissUpdateDialog() },
+            containerColor = FasoWhite,
+            title = {
+                Text(
+                    text = "Nouvelle mise à jour BABAKO disponible",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FasoNavy
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Version ${update.versionName} prête à installer.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = FasoOrange
+                    )
+                    if (update.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = update.releaseNotes.take(400),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FasoSlate
+                        )
+                    }
+                    if (updateState.isDownloading) {
+                        val pct = (updateState.progress * 100).toInt().coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { updateState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = FasoOrange
+                        )
+                        Text(
+                            text = if (pct > 0) "Téléchargement : $pct %" else "Téléchargement en cours…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FasoNavy
+                        )
+                    }
+                    updateState.error?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FasoRed
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.startAppUpdate(context) },
+                    enabled = !updateState.isDownloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = when {
+                            updateState.isDownloading -> "Téléchargement…"
+                            updateState.needsPermission -> "Installer la mise à jour"
+                            else -> "Mettre à jour maintenant"
+                        },
+                        color = FasoWhite
+                    )
+                }
+            },
+            dismissButton = {
+                if (!updateState.isDownloading) {
+                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                        Text("Plus tard", color = FasoSlate)
+                    }
+                }
+            }
         )
     }
 }

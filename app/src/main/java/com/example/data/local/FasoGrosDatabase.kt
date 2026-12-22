@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         RfqRequestEntity::class,
         RfqOfferEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FasoGrosDatabase : RoomDatabase() {

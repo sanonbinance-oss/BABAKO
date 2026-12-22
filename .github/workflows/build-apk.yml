@@ -1,10 +1,13 @@
-name: Build BABAKO Debug APK
+name: Build & Release BABAKO APK
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -20,6 +23,19 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      - name: Compute release version
+        id: version
+        shell: bash
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          TAG_NAME="v${VERSION_NAME}"
+          APK_NAME="BABAKO-v${VERSION_NAME}.apk"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Detect Android project directory
         id: android_dir
@@ -70,13 +86,32 @@ jobs:
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+
+      - name: Prepare versioned APK file
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          APK_NAME: ${{ steps.version.outputs.apk }}
+        run: |
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APK_NAME"
 
       - name: Upload BABAKO Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: BABAKO-debug-apk
-          path: ${{ steps.android_dir.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.version.outputs.apk }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: BABAKO ${{ steps.version.outputs.tag }}
+          files: ${{ steps.version.outputs.apk }}
+          generate_release_notes: true
+          make_latest: "true"

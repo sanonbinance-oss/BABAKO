@@ -1,12 +1,15 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppResult
-import com.example.data.FasoConstants
+import com.example.data.AppUpdateManager
+import com.example.data.AvailableUpdate
 import com.example.data.FasoGrosRepository
+import com.example.data.UpdateInstallResult
 import com.example.data.local.CartItemEntity
 import com.example.data.local.FasoGrosDatabase
 import com.example.data.local.GroupOrderEntity
@@ -17,6 +20,8 @@ import com.example.data.local.RfqRequestEntity
 import com.example.data.local.UserEntity
 import com.example.data.remote.AdminDisputeDto
 import com.example.data.remote.AdminStatsDto
+import com.example.data.remote.AdminUserDto
+import com.example.data.remote.ProductDto
 import com.example.data.remote.UserDto
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,8 +44,18 @@ enum class AppTab(val route: String, val label: String) {
 data class AdminDashboardState(
     val isLoading: Boolean = false,
     val stats: AdminStatsDto? = null,
+    val users: List<AdminUserDto> = emptyList(),
+    val products: List<ProductDto> = emptyList(),
     val pendingWholesalers: List<UserDto> = emptyList(),
     val disputes: List<AdminDisputeDto> = emptyList(),
+    val error: String? = null
+)
+
+data class UpdateDialogState(
+    val availableUpdate: AvailableUpdate? = null,
+    val isDownloading: Boolean = false,
+    val progress: Float = 0f,
+    val needsPermission: Boolean = false,
     val error: String? = null
 )
 
@@ -57,11 +72,9 @@ data class FasoUiState(
     val selectedCity: String = "Toutes",
     val selectedCategory: String = "Tout",
     val searchQuery: String = "",
-    val apiBaseUrl: String = FasoConstants.DEFAULT_API_URL,
-    val isBackendConnected: Boolean = false,
-    val isSyncing: Boolean = false,
-    val isAuthLoading: Boolean = false,
-    val lastSyncError: String? = null
+    val isSyncing: Boolean = true,
+    val hasLoadedOnce: Boolean = false,
+    val isAuthLoading: Boolean = false
 )
 
 sealed interface UiEvent {
@@ -85,10 +98,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _cityFilter = MutableStateFlow("Toutes")
     private val _categoryFilter = MutableStateFlow("Tout")
     private val _searchQuery = MutableStateFlow("")
-    private val _isConnected = MutableStateFlow(false)
-    private val _isSyncing = MutableStateFlow(false)
+    private val _isSyncing = MutableStateFlow(true)
+    private val _hasLoadedOnce = MutableStateFlow(false)
     private val _isAuthLoading = MutableStateFlow(false)
-    private val _lastError = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
     val events = _events.asSharedFlow()
@@ -108,6 +120,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _adminState = MutableStateFlow(AdminDashboardState())
     val adminState: StateFlow<AdminDashboardState> = _adminState.asStateFlow()
 
+    private val _updateState = MutableStateFlow(UpdateDialogState())
+    val updateState: StateFlow<UpdateDialogState> = _updateState.asStateFlow()
+
     private val filters = combine(_roleFilter, _cityFilter, _categoryFilter, _searchQuery) { role, city, cat, q ->
         CatalogFilter(role, city, cat, q)
     }
@@ -125,24 +140,22 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val metaData = combine(
         repository.rfqRequests,
         repository.rfqOffers,
-        repository.apiBaseUrl,
-        _isConnected,
-        _isSyncing
-    ) { rfqs, offers, url, connected, syncing ->
-        MetaBundle(rfqs, offers, url, connected, syncing)
+        _isSyncing,
+        _hasLoadedOnce,
+        _isAuthLoading
+    ) { rfqs, offers, syncing, loaded, authLoading ->
+        MetaBundle(rfqs, offers, syncing, loaded, authLoading)
     }
 
     val uiState: StateFlow<FasoUiState> = combine(
         coreData,
         metaData,
-        _isAuthLoading,
-        _lastError,
         filters
-    ) { core, meta, authLoading, err, filter ->
+    ) { core, meta, filter ->
         val q = filter.query.trim().lowercase()
         val filtered = core.products.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
-            val matchCity = filter.city == "Toutes" || p.sellerCity == filter.city
+            val matchCity = filter.city == "Toutes" || p.sellerCity.contains(filter.city, ignoreCase = true)
             val matchCat = filter.category == "Tout" || p.category == filter.category
             val matchQ = q.isEmpty() ||
                 p.title.lowercase().contains(q) ||
@@ -163,11 +176,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             selectedCity = filter.city,
             selectedCategory = filter.category,
             searchQuery = filter.query,
-            apiBaseUrl = meta.apiUrl,
-            isBackendConnected = meta.connected,
             isSyncing = meta.syncing,
-            isAuthLoading = authLoading,
-            lastSyncError = err
+            hasLoadedOnce = meta.hasLoadedOnce,
+            isAuthLoading = meta.isAuthLoading
         )
     }.stateIn(
         scope = viewModelScope,
@@ -179,6 +190,58 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.initializeSession()
             syncFromServer(silent = true)
+        }
+        viewModelScope.launch {
+            checkForAppUpdate()
+        }
+    }
+
+    private suspend fun checkForAppUpdate() {
+        val update = AppUpdateManager.checkForUpdate()
+        if (update != null) {
+            _updateState.value = UpdateDialogState(availableUpdate = update)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_updateState.value.isDownloading) {
+            _updateState.value = UpdateDialogState()
+        }
+    }
+
+    fun startAppUpdate(context: Context) {
+        val current = _updateState.value
+        val update = current.availableUpdate ?: return
+        if (current.needsPermission) {
+            val result = AppUpdateManager.launchPendingApkIfAvailable(context)
+            when (result) {
+                is UpdateInstallResult.InstallerLaunched -> _updateState.value = UpdateDialogState()
+                is UpdateInstallResult.NeedsInstallPermission -> _updateState.value = current.copy(
+                    error = "Autorisez l'installation des mises à jour BABAKO dans les paramètres puis réessayez."
+                )
+                is UpdateInstallResult.Error -> _updateState.value = current.copy(error = result.message)
+            }
+            return
+        }
+
+        if (current.isDownloading) return
+        viewModelScope.launch {
+            _updateState.value = current.copy(isDownloading = true, progress = 0f, error = null)
+            val result = AppUpdateManager.downloadAndInstall(context, update) { progress ->
+                _updateState.value = _updateState.value.copy(progress = progress)
+            }
+            when (result) {
+                is UpdateInstallResult.InstallerLaunched -> _updateState.value = UpdateDialogState()
+                is UpdateInstallResult.NeedsInstallPermission -> _updateState.value = _updateState.value.copy(
+                    isDownloading = false,
+                    needsPermission = true,
+                    error = "Autorisez l'installation depuis cette source puis appuyez sur « Installer la mise à jour »."
+                )
+                is UpdateInstallResult.Error -> _updateState.value = _updateState.value.copy(
+                    isDownloading = false,
+                    error = result.message
+                )
+            }
         }
     }
 
@@ -196,36 +259,14 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             _isSyncing.value = true
             when (val res = repository.refreshAll()) {
                 is AppResult.Success -> {
-                    _isConnected.value = true
-                    _lastError.value = null
-                    if (!silent) emit("Données synchronisées avec PostgreSQL.")
+                    if (!silent) emit("Catalogue actualisé.")
                 }
                 is AppResult.Error -> {
-                    _isConnected.value = false
-                    _lastError.value = res.message
                     if (!silent) emit(res.message, isError = true)
                 }
             }
+            _hasLoadedOnce.value = true
             _isSyncing.value = false
-        }
-    }
-
-    fun saveAndTestApiUrl(url: String) {
-        viewModelScope.launch {
-            _isSyncing.value = true
-            when (val res = repository.updateBaseUrl(url)) {
-                is AppResult.Success -> {
-                    _isConnected.value = res.data
-                    _lastError.value = null
-                    syncFromServer(silent = false)
-                }
-                is AppResult.Error -> {
-                    _isConnected.value = false
-                    _lastError.value = res.message
-                    emit(res.message, isError = true)
-                    _isSyncing.value = false
-                }
-            }
         }
     }
 
@@ -234,11 +275,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isAuthLoading.value = true
             when (val res = repository.register(fullName, phone, password, city, role)) {
-                is AppResult.Success -> {
-                    _isConnected.value = true
-                    _lastError.value = null
-                    emit(res.message ?: "Compte créé !")
-                }
+                is AppResult.Success -> emit(res.message ?: "Compte créé !")
                 is AppResult.Error -> emit(res.message, isError = true)
             }
             _isAuthLoading.value = false
@@ -250,11 +287,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isAuthLoading.value = true
             when (val res = repository.login(phone, password)) {
-                is AppResult.Success -> {
-                    _isConnected.value = true
-                    _lastError.value = null
-                    emit(res.message ?: "Connecté !")
-                }
+                is AppResult.Success -> emit(res.message ?: "Connecté !")
                 is AppResult.Error -> emit(res.message, isError = true)
             }
             _isAuthLoading.value = false
@@ -297,7 +330,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.checkoutCart(items)) {
                 is AppResult.Success -> {
                     _showCartSheet.value = false
-                    emit(res.message ?: "Commande créée !")
+                    emit(res.message ?: "Commande enregistrée !")
                     _events.tryEmit(UiEvent.NavigateToTab(AppTab.ORDERS))
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
@@ -311,7 +344,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.createOrder(product.id, qty)) {
                 is AppResult.Success -> {
                     _selectedProductForOrder.value = null
-                    emit(res.message ?: "Commande créée !")
+                    emit(res.message ?: "Commande enregistrée !")
                     _events.tryEmit(UiEvent.NavigateToTab(AppTab.ORDERS))
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
@@ -351,6 +384,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         category: String,
         description: String,
         photoUri: Uri?,
+        whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
         moq: Int,
@@ -369,7 +403,17 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             handleResult(
-                repository.createProduct(title, category, description, uploadedUrl, unitPrice, wholesalePrice, moq, stockQty)
+                repository.createProduct(
+                    title = title,
+                    category = category,
+                    description = description,
+                    imageUrl = uploadedUrl,
+                    whatsappPhone = whatsappPhone,
+                    unitPrice = unitPrice,
+                    wholesalePrice = wholesalePrice,
+                    moq = moq,
+                    stockQty = stockQty
+                )
             )
         }
     }
@@ -386,7 +430,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.initiatePayment(purpose, targetId)) {
                 is AppResult.Success -> {
                     val payUrl = res.data.paymentUrl
-                    emit(res.message ?: "Paiement CinetPay prêt : ${res.data.paymentReference} (${res.data.amountFcfa} FCFA)")
+                    emit(res.message ?: "Demande enregistrée.")
                     if (res.data.configured && !payUrl.isNullOrBlank()) {
                         _events.tryEmit(UiEvent.OpenUrl(payUrl))
                     }
@@ -440,17 +484,41 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             _adminState.value = _adminState.value.copy(isLoading = true, error = null)
             when (val res = repository.fetchAdminDashboard()) {
                 is AppResult.Success -> {
+                    val payload = res.data
                     _adminState.value = AdminDashboardState(
                         isLoading = false,
-                        stats = res.data.first,
-                        pendingWholesalers = res.data.second,
-                        disputes = res.data.third
+                        stats = payload.stats,
+                        users = payload.users,
+                        products = payload.products,
+                        pendingWholesalers = payload.pendingWholesalers,
+                        disputes = payload.disputes
                     )
                 }
                 is AppResult.Error -> {
                     _adminState.value = AdminDashboardState(isLoading = false, error = res.message)
                 }
             }
+        }
+    }
+
+    fun updateUserSubscription(userId: String, action: String) {
+        viewModelScope.launch {
+            handleResult(repository.updateUserSubscription(userId, action))
+            loadAdminDashboard()
+        }
+    }
+
+    fun moderateProduct(productId: String, isActive: Boolean) {
+        viewModelScope.launch {
+            handleResult(repository.moderateProduct(productId, isActive))
+            loadAdminDashboard()
+        }
+    }
+
+    fun deleteAdminProduct(productId: String) {
+        viewModelScope.launch {
+            handleResult(repository.deleteAdminProduct(productId))
+            loadAdminDashboard()
         }
     }
 
@@ -499,8 +567,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private data class MetaBundle(
         val rfqs: List<RfqRequestEntity>,
         val offers: List<RfqOfferEntity>,
-        val apiUrl: String,
-        val connected: Boolean,
-        val syncing: Boolean
+        val syncing: Boolean,
+        val hasLoadedOnce: Boolean,
+        val isAuthLoading: Boolean
     )
 }

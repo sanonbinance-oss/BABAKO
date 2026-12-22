@@ -11,15 +11,19 @@ CREATE TABLE IF NOT EXISTS users (
     full_name VARCHAR(120) NOT NULL,
     phone VARCHAR(30) UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
-    city VARCHAR(50) NOT NULL CHECK (
-        city IN ('Ouagadougou', 'Bobo-Dioulasso', 'Koudougou', 'Banfora', 'Ouahigouya', 'Autre')
-    ),
+    city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
     role VARCHAR(20) NOT NULL CHECK (
         role IN ('individual', 'merchant', 'wholesaler', 'super_admin')
     ),
     is_verified BOOLEAN NOT NULL DEFAULT FALSE,
     subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free' CHECK (
         subscription_tier IN ('free', 'pro')
+    ),
+    subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial' CHECK (
+        subscription_status IN ('trial', 'active', 'expired')
+    ),
+    subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial' CHECK (
+        subscription_plan IN ('trial', 'mensuel', 'annuel')
     ),
     subscription_expires_at TIMESTAMP WITH TIME ZONE,
     rfq_credits INTEGER NOT NULL DEFAULT 0 CHECK (rfq_credits >= 0),
@@ -28,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 2. Catalogue Produits (multi-rôles avec contrôle strict du stock)
+-- 2. Catalogue Produits (multi-rôles avec contrôle strict du stock & contact WhatsApp)
 CREATE TABLE IF NOT EXISTS products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     seller_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -39,6 +43,7 @@ CREATE TABLE IF NOT EXISTS products (
     category VARCHAR(80) NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     image_url TEXT NOT NULL DEFAULT '',
+    whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '',
     unit_price INTEGER NOT NULL CHECK (unit_price > 0),
     wholesale_price INTEGER CHECK (wholesale_price IS NULL OR wholesale_price > 0),
     moq INTEGER NOT NULL DEFAULT 1 CHECK (moq >= 1),
@@ -217,3 +222,11 @@ CREATE INDEX IF NOT EXISTS idx_orders_seller_id ON orders(seller_id, created_at 
 CREATE INDEX IF NOT EXISTS idx_rfq_requests_city_status ON rfq_requests(target_city, status);
 CREATE INDEX IF NOT EXISTS idx_rfq_offers_rfq_id ON rfq_offers(rfq_id);
 CREATE INDEX IF NOT EXISTS idx_wallet_ledger_type_created ON wallet_ledger(entry_type, created_at DESC);
+
+-- Migrations idempotentes pour bases PostgreSQL Neon déjà existantes
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial';
+ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120);
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '';
+
