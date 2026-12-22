@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS products (
     stock_qty INTEGER NOT NULL CHECK (stock_qty >= 0),
     is_boosted BOOLEAN NOT NULL DEFAULT FALSE,
     boost_expires_at TIMESTAMP WITH TIME ZONE,
+    views_count INTEGER NOT NULL DEFAULT 0,
+    whatsapp_clicks INTEGER NOT NULL DEFAULT 0,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -229,4 +231,20 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) NOT NUL
 ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120);
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0;
+
+-- 9. Demandes d'Achat Express (Appels d'offres ouverts aux acheteurs & vendeurs)
+CREATE TABLE IF NOT EXISTS buy_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_name VARCHAR(120) NOT NULL,
+    user_phone VARCHAR(30) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+    city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
+    max_budget INTEGER CHECK (max_budget IS NULL OR max_budget > 0),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_buy_requests_city_created ON buy_requests(city, created_at DESC);
 

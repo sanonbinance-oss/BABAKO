@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,16 +56,8 @@ import com.example.ui.FasoUiState
 import com.example.ui.components.ProductNetworkImage
 import com.example.ui.theme.AmberDark
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.BgClean
-import com.example.ui.theme.BorderLight
 import com.example.ui.theme.EmeraldDeep
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSoft
 import com.example.ui.theme.FasoRed
-import com.example.ui.theme.InkDark
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkSlate
-import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.WhatsAppBrand
 import com.example.ui.theme.WhatsAppInk
 
@@ -88,7 +81,7 @@ fun CartScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BgClean),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -107,19 +100,19 @@ fun CartScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Mon Panier", style = MaterialTheme.typography.headlineMedium, color = SurfaceWhite)
+                    Text("Mon Panier", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                     Text(
                         text = if (items.isEmpty()) "Aucun article" else "${items.size} article(s) • ${formatFcfa(total)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SurfaceWhite.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.85f)
                     )
                 }
                 if (uiState.currentUser != null) {
                     Surface(
                         onClick = onOpenOrders,
                         shape = RoundedCornerShape(999.dp),
-                        color = SurfaceWhite.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, SurfaceWhite.copy(alpha = 0.3f)),
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
                         modifier = Modifier.height(48.dp)
                     ) {
                         Row(
@@ -127,8 +120,8 @@ fun CartScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.ReceiptLong, contentDescription = "Commandes", tint = SurfaceWhite, modifier = Modifier.size(18.dp))
-                            Text("Commandes", style = MaterialTheme.typography.labelLarge, color = SurfaceWhite)
+                            Icon(Icons.Rounded.ReceiptLong, contentDescription = "Commandes", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("Commandes", style = MaterialTheme.typography.labelLarge, color = Color.White)
                         }
                     }
                 }
@@ -142,9 +135,10 @@ fun CartScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -156,14 +150,14 @@ fun CartScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = EmeraldSoft,
+                                color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.size(72.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.ShoppingCart,
                                         contentDescription = null,
-                                        tint = EmeraldPrimary,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(34.dp)
                                     )
                                 }
@@ -171,23 +165,23 @@ fun CartScreen(
                             Text(
                                 text = "Votre panier est vide",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = InkDark
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Ajoutez des articles depuis l'accueil pour commander rapidement ou discuter sur WhatsApp.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
                             Button(
                                 onClick = onOpenCatalog,
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Storefront, contentDescription = null, tint = SurfaceWhite, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Parcourir le catalogue", color = SurfaceWhite)
+                                Text("Parcourir le catalogue", color = MaterialTheme.colorScheme.onPrimary)
                             }
                         }
                     }
@@ -205,9 +199,9 @@ fun CartScreen(
 
                 // Bottom Summary & Checkout Actions
                 Surface(
-                    color = SurfaceWhite,
+                    color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 10.dp,
-                    border = BorderStroke(1.dp, BorderLight),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -219,14 +213,14 @@ fun CartScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total panier", style = MaterialTheme.typography.titleMedium, color = InkSlate)
+                            Text("Total panier", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = formatFcfa(total),
                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = EmeraldPrimary
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        HorizontalDivider(color = BorderLight)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Button(
                             onClick = {
                                 val firstSellerPhone = items.firstNotNullOfOrNull {
@@ -256,14 +250,14 @@ fun CartScreen(
                         }
                         OutlinedButton(
                             onClick = onCheckout,
-                            border = BorderStroke(1.5.dp, EmeraldPrimary),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("cart_save_order_button")
                         ) {
-                            Text("Enregistrer la commande", color = EmeraldPrimary, style = MaterialTheme.typography.labelLarge)
+                            Text("Enregistrer la commande", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -281,10 +275,10 @@ private fun CartItemRowCard(
     val unitPrice = if (wholesaleApplied) item.wholesalePrice!! else item.unitPrice
 
     Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, BorderLight),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -299,7 +293,7 @@ private fun CartItemRowCard(
                 contentDescription = item.title,
                 modifier = Modifier
                     .size(68.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -308,14 +302,14 @@ private fun CartItemRowCard(
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = InkDark,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${item.sellerName} • ${item.sellerCity}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = InkMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -326,7 +320,7 @@ private fun CartItemRowCard(
                     Text(
                         text = "${item.quantity} x ${formatFcfa(unitPrice)}",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = EmeraldPrimary
+                        color = MaterialTheme.colorScheme.primary
                     )
                     if (wholesaleApplied) {
                         Surface(color = AmberSoft, shape = RoundedCornerShape(6.dp)) {

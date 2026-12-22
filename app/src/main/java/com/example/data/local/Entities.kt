@@ -39,6 +39,8 @@ data class ProductEntity(
     val moq: Int,
     val stockQty: Int,
     val isBoosted: Boolean,
+    val viewsCount: Int = 0,
+    val whatsappClicks: Int = 0,
     val isActive: Boolean
 )
 
@@ -124,4 +126,23 @@ data class RfqOfferEntity(
     val proposedPrice: Int,
     val deliveryDelay: String,
     val isUnlocked: Boolean
+)
+
+@Entity(tableName = "cached_buy_requests")
+data class BuyRequestEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val userName: String,
+    val userPhone: String,
+    val title: String,
+    val quantity: Int,
+    val city: String,
+    val maxBudget: Int?,
+    val createdAt: String
+)
+
+@Entity(tableName = "favorite_products")
+data class FavoriteProductEntity(
+    @PrimaryKey val productId: String,
+    val savedAt: Long = System.currentTimeMillis()
 )

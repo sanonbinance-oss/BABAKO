@@ -70,6 +70,8 @@ data class ProductDto(
     val moq: Int = 1,
     @Json(name = "stock_qty") val stockQty: Int,
     @Json(name = "is_boosted") val isBoosted: Boolean = false,
+    @Json(name = "views_count") val viewsCount: Int = 0,
+    @Json(name = "whatsapp_clicks") val whatsappClicks: Int = 0,
     @Json(name = "is_active") val isActive: Boolean = true
 )
 
@@ -286,6 +288,29 @@ data class AdminDisputeDto(
     @Json(name = "payment_reference") val paymentReference: String = ""
 )
 
+data class BuyRequestDto(
+    val id: String,
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "user_name") val userName: String = "",
+    @Json(name = "user_phone") val userPhone: String = "",
+    val title: String,
+    val quantity: Int = 1,
+    val city: String = "Ouagadougou",
+    @Json(name = "max_budget") val maxBudget: Int? = null,
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+data class CreateBuyRequestDto(
+    val title: String,
+    val quantity: Int,
+    val city: String,
+    @Json(name = "max_budget") val maxBudget: Int? = null,
+    @Json(name = "user_phone") val userPhone: String? = null
+)
+
+data class ViewCountResponseDto(@Json(name = "views_count") val viewsCount: Int = 0)
+data class WhatsappClickResponseDto(@Json(name = "whatsapp_clicks") val whatsappClicks: Int = 0)
+
 interface FasoGrosApiService {
     @GET("health")
     suspend fun checkHealth(): HealthDto
@@ -410,6 +435,25 @@ interface FasoGrosApiService {
 
     @POST("admin/resolve-dispute/{orderId}")
     suspend fun resolveDispute(@Path("orderId") orderId: String, @Body body: ResolveDisputeRequestDto): MessageResponseDto
+
+    // Buy requests & stats tracking
+    @GET("requests")
+    suspend fun getBuyRequests(
+        @Query("city") city: String? = null,
+        @Query("search") search: String? = null
+    ): List<BuyRequestDto>
+
+    @POST("requests")
+    suspend fun createBuyRequest(@Body body: CreateBuyRequestDto): BuyRequestDto
+
+    @DELETE("requests/{id}")
+    suspend fun deleteBuyRequest(@Path("id") id: String): MessageResponseDto
+
+    @POST("products/{id}/view")
+    suspend fun trackProductView(@Path("id") id: String): ViewCountResponseDto
+
+    @POST("products/{id}/whatsapp-click")
+    suspend fun trackProductWhatsappClick(@Path("id") id: String): WhatsappClickResponseDto
 }
 
 object ApiClientFactory {

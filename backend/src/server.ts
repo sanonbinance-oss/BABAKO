@@ -147,6 +147,21 @@ async function ensureSchemaMigrations(): Promise<void> {
     await pool.query(`ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120)`);
     await pool.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check`);
     await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT ''`);
+    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0`);
+    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS buy_requests (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_name VARCHAR(120) NOT NULL,
+        user_phone VARCHAR(30) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+        city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
+        max_budget INTEGER CHECK (max_budget IS NULL OR max_budget > 0),
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
   } catch (err) {
     console.warn('Migration SQL automatique ignorée ou en attente :', err);
   }
@@ -1017,6 +1032,130 @@ app.post('/api/rfq/offers/:id/unlock', requireAuth, async (req: AuthRequest, res
     res.status(500).json({ error: 'Erreur déblocage contact.' });
   } finally {
     client.release();
+  }
+});
+
+// ====================================================================
+// STATISTIQUES PRODUITS (vues & clics WhatsApp)
+// ====================================================================
+app.post('/api/products/:id/view', async (req, res: Response) => {
+  try {
+    const result = await pool.query(
+      `UPDATE products SET views_count = views_count + 1 WHERE id = $1 RETURNING views_count`,
+      [req.params.id]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    res.json({ views_count: Number(result.rows[0].views_count || 0) });
+  } catch (err) {
+    console.error('POST /api/products/:id/view error:', err);
+    res.status(500).json({ error: 'Erreur compteur vues.' });
+  }
+});
+
+app.post('/api/products/:id/whatsapp-click', async (req, res: Response) => {
+  try {
+    const result = await pool.query(
+      `UPDATE products SET whatsapp_clicks = whatsapp_clicks + 1 WHERE id = $1 RETURNING whatsapp_clicks`,
+      [req.params.id]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    res.json({ whatsapp_clicks: Number(result.rows[0].whatsapp_clicks || 0) });
+  } catch (err) {
+    console.error('POST /api/products/:id/whatsapp-click error:', err);
+    res.status(500).json({ error: 'Erreur compteur WhatsApp.' });
+  }
+});
+
+// ====================================================================
+// DEMANDES D'ACHAT EXPRESS (/api/requests)
+// ====================================================================
+app.get('/api/requests', async (req, res: Response) => {
+  const { city, search } = req.query;
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (city && typeof city === 'string' && city !== 'Toutes' && city !== 'Tout le Burkina') {
+    params.push(`%${city.trim().toLowerCase()}%`);
+    conditions.push(`LOWER(city) LIKE $${params.length}`);
+  }
+  if (search && typeof search === 'string' && search.trim()) {
+    params.push(`%${search.trim().toLowerCase()}%`);
+    conditions.push(`(LOWER(title) LIKE $${params.length} OR LOWER(city) LIKE $${params.length} OR LOWER(user_name) LIKE $${params.length})`);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  try {
+    const result = await pool.query(
+      `SELECT id, user_id, user_name, user_phone, title, quantity, city, max_budget, created_at
+       FROM buy_requests
+       ${whereClause}
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      params
+    );
+    res.status(200).json(result.rows);
+  } catch (err) {
+    console.error('GET /api/requests error:', err);
+    res.status(500).json({ error: 'Impossible de charger les demandes.' });
+  }
+});
+
+app.post('/api/requests', requireAuth, async (req: AuthRequest, res: Response) => {
+  const title = String(req.body?.title || '').trim();
+  const quantity = Math.max(1, Math.floor(Number(req.body?.quantity || 1)));
+  const city = String(req.body?.city || '').trim() || 'Ouagadougou';
+  const rawBudget = req.body?.max_budget;
+  const maxBudget = rawBudget !== undefined && rawBudget !== null && Number(rawBudget) > 0
+    ? Math.round(Number(rawBudget))
+    : null;
+  const rawPhone = String(req.body?.user_phone || '').trim();
+
+  if (title.length < 3) {
+    res.status(400).json({ error: 'Décrivez votre besoin (ex : Recherche 30 sacs de riz).' });
+    return;
+  }
+
+  try {
+    const uRes = await pool.query(`SELECT full_name, phone, city FROM users WHERE id = $1`, [req.user!.userId]);
+    if (uRes.rows.length === 0) {
+      res.status(404).json({ error: 'Compte introuvable.' });
+      return;
+    }
+    const u = uRes.rows[0];
+    const safePhone = rawPhone ? normalizePhone(rawPhone) : u.phone;
+    const inserted = await pool.query(
+      `INSERT INTO buy_requests (user_id, user_name, user_phone, title, quantity, city, max_budget)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, user_id, user_name, user_phone, title, quantity, city, max_budget, created_at`,
+      [req.user!.userId, u.full_name, safePhone, title.slice(0, 200), quantity, city.slice(0, 120), maxBudget]
+    );
+    res.status(201).json(inserted.rows[0]);
+  } catch (err) {
+    console.error('POST /api/requests error:', err);
+    res.status(500).json({ error: 'Erreur publication de la demande.' });
+  }
+});
+
+app.delete('/api/requests/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const isAdmin = req.user!.role === 'super_admin' || isFounderPhone(req.user!.phone);
+    const result = isAdmin
+      ? await pool.query(`DELETE FROM buy_requests WHERE id = $1 RETURNING id`, [req.params.id])
+      : await pool.query(`DELETE FROM buy_requests WHERE id = $1 AND user_id = $2 RETURNING id`, [req.params.id, req.user!.userId]);
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Demande introuvable ou non autorisée.' });
+      return;
+    }
+    res.json({ message: 'Demande supprimée.' });
+  } catch (err) {
+    console.error('DELETE /api/requests/:id error:', err);
+    res.status(500).json({ error: 'Erreur suppression de la demande.' });
   }
 });
 

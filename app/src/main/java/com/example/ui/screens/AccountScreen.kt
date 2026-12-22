@@ -37,13 +37,17 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,6 +60,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -98,18 +104,10 @@ import com.example.ui.components.RoleBadge
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.BgClean
-import com.example.ui.theme.BorderLight
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSoft
 import com.example.ui.theme.FasoRed
 import com.example.ui.theme.FasoRedSoft
-import com.example.ui.theme.InkDark
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkSlate
-import com.example.ui.theme.SurfaceSubtle
-import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.VerifiedGreen
 import com.example.ui.theme.VerifiedGreenSoft
 import com.example.ui.theme.WhatsAppBrand
@@ -127,6 +125,8 @@ fun AccountScreen(
     onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
     onUpdateStock: (productId: String, newStock: Int) -> Unit,
     onOpenOrders: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onToggleDarkMode: () -> Unit,
     onLoadAdmin: () -> Unit,
     onUpdateSubscription: (userId: String, action: String) -> Unit,
     onModerateProduct: (productId: String, isActive: Boolean) -> Unit,
@@ -145,7 +145,7 @@ fun AccountScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BgClean),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -179,7 +179,7 @@ fun AccountScreen(
                             Icon(
                                 imageVector = if (user?.role == "wholesaler" || user?.role == "merchant") Icons.Rounded.Storefront else Icons.Rounded.Person,
                                 contentDescription = null,
-                                tint = SurfaceWhite,
+                                tint = Color.White,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -187,16 +187,26 @@ fun AccountScreen(
                             Text(
                                 text = user?.fullName ?: "Mon Compte BABAKO",
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = SurfaceWhite,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (user != null) "${user.phone} • ${user.city}" else "Achetez et vendez facilement au Burkina Faso",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SurfaceWhite.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleDarkMode,
+                            modifier = Modifier.testTag("account_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.darkModeEnabled) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "Changer le thème",
+                                tint = Color.White
                             )
                         }
                     }
@@ -226,6 +236,8 @@ fun AccountScreen(
                 val isSeller = role == UserRole.MERCHANT || role == UserRole.WHOLESALER
                 val isExpired = isSeller && !user.isSuperAdmin && user.subscriptionStatus == "expired"
                 val myProducts = uiState.products.filter { it.sellerId == user.id }
+                val totalViews = myProducts.sumOf { it.viewsCount }
+                val totalWaClicks = myProducts.sumOf { it.whatsappClicks }
 
                 // Seller Subscription Card (Essai 7j / Actif / Expiré + WhatsApp renewal)
                 if (isSeller && !user.isSuperAdmin) {
@@ -246,7 +258,7 @@ fun AccountScreen(
                             )
                             else -> SubUiState(
                                 AmberSoft,
-                                InkDark,
+                                Color(0xFF92400E),
                                 "Essai gratuit 7 jours actif",
                                 if (expLabel.isNotBlank()) "Profitez de votre essai jusqu'au $expLabel pour publier vos produits." else "Profitez de votre essai gratuit pour démarrer."
                             )
@@ -256,13 +268,13 @@ fun AccountScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = bgColor),
                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             border = BorderStroke(1.dp, fgColor.copy(alpha = 0.28f))
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
@@ -284,7 +296,7 @@ fun AccountScreen(
                                 Text(
                                     text = descText,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = InkDark.copy(alpha = 0.85f)
+                                    color = Color(0xFF1F2937)
                                 )
                                 Button(
                                     onClick = {
@@ -314,25 +326,25 @@ fun AccountScreen(
                     }
                 }
 
-                // My Shop / Listings
+                // My Shop / Listings with 2027 Views & WhatsApp Clicks Stats
                 item {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        border = BorderStroke(1.dp, BorderLight)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = if (isSeller) "Ma Boutique • ${role.shortBadge}" else "Mes annonces",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = InkDark
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (isSeller || role == UserRole.SUPER_ADMIN) {
@@ -341,8 +353,51 @@ fun AccountScreen(
                                     "${myProducts.size} / ${role.freeQuota} annonce(s) gratuite(s)"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            // Global Boutique Analytics Summary
+                            if (myProducts.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                                            Column {
+                                                Text("$totalViews", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                Text("Vues totales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = WhatsAppBrand.copy(alpha = 0.16f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Chat, contentDescription = null, tint = WhatsAppInk, modifier = Modifier.size(18.dp))
+                                            Column {
+                                                Text("$totalWaClicks", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.onSurface)
+                                                Text("Clics WhatsApp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             Button(
                                 onClick = { showAddProductSheet = true },
@@ -351,12 +406,12 @@ fun AccountScreen(
                                     .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("publish_product_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                shape = RoundedCornerShape(12.dp)
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(14.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Publier un produit", color = SurfaceWhite)
+                                Text("Publier un produit", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                             }
 
                             if (isExpired) {
@@ -368,39 +423,58 @@ fun AccountScreen(
                             }
 
                             if (myProducts.isNotEmpty()) {
-                                HorizontalDivider(color = BorderLight)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                                 myProducts.forEach { p ->
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = SurfaceSubtle,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(10.dp),
+                                                .padding(12.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                 Text(
                                                     text = p.title,
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = InkDark,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
                                                     text = "Stock : ${p.stockQty} • ${formatFcfa(p.unitPrice)}",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = EmeraldPrimary
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                                                        Text("${p.viewsCount} vues", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Chat, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(13.dp))
+                                                        Text("${p.whatsappClicks} clics WA", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                                    }
+                                                }
                                             }
                                             CompactOutlinedButton(
                                                 text = "+10",
                                                 onClick = { onUpdateStock(p.id, p.stockQty + 10) },
-                                                borderColor = EmeraldPrimary,
-                                                contentColor = EmeraldPrimary
+                                                borderColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
@@ -410,17 +484,17 @@ fun AccountScreen(
                     }
                 }
 
-                // Orders History shortcut
+                // Quick shortcuts: Orders & Favorites
                 item {
                     Card(
                         onClick = onOpenOrders,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        border = BorderStroke(1.dp, BorderLight)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Row(
                             modifier = Modifier
@@ -433,17 +507,54 @@ fun AccountScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(shape = CircleShape, color = EmeraldSoft, modifier = Modifier.size(40.dp)) {
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(40.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Column {
-                                    Text("Mes commandes", style = MaterialTheme.typography.titleSmall, color = InkDark)
-                                    Text("${uiState.orders.size} commande(s) enregistrée(s)", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                                    Text("Mes commandes", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${uiState.orders.size} commande(s) enregistrée(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            Text("Voir →", style = MaterialTheme.typography.labelLarge, color = EmeraldPrimary)
+                            Text("Voir →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        onClick = onOpenFavorites,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(shape = CircleShape, color = FasoRedSoft, modifier = Modifier.size(40.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = FasoRed, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column {
+                                    Text("Mes favoris", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${uiState.favoriteIds.size} produit(s) sauvegardé(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Text("Voir →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -464,9 +575,9 @@ fun AccountScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = AmberAccent),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = SurfaceWhite)
+                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = Color.White)
                             Spacer(Modifier.width(8.dp))
-                            Text("Ouvrir Panneau Super-Admin", color = SurfaceWhite, fontWeight = FontWeight.Bold)
+                            Text("Ouvrir Panneau Super-Admin", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -477,10 +588,10 @@ fun AccountScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        border = BorderStroke(1.dp, BorderLight)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -525,9 +636,9 @@ fun AccountScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         TextButton(onClick = { showPrivacyDialog = true }) {
-                            Icon(Icons.Rounded.Policy, contentDescription = null, tint = InkMuted, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Policy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Politique de Confidentialité", color = InkMuted)
+                            Text("Politique de Confidentialité", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -537,7 +648,7 @@ fun AccountScreen(
                 Text(
                     text = "BABAKO • v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = InkMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -602,7 +713,7 @@ fun AccountScreen(
 private data class SubUiState<A, B, C, D>(val bg: A, val fg: B, val title: C, val desc: D)
 
 @Composable
-private fun AuthCard(
+fun AuthCard(
     isLoading: Boolean,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String, String) -> Unit,
@@ -618,10 +729,10 @@ private fun AuthCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, BorderLight)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -634,7 +745,7 @@ private fun AuthCard(
                     label = { Text("Inscription") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = EmeraldPrimary,
-                        selectedLabelColor = SurfaceWhite
+                        selectedLabelColor = Color.White
                     )
                 )
                 FilterChip(
@@ -643,7 +754,7 @@ private fun AuthCard(
                     label = { Text("Connexion") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = EmeraldDeep,
-                        selectedLabelColor = SurfaceWhite
+                        selectedLabelColor = Color.White
                     )
                 )
             }
@@ -657,9 +768,9 @@ private fun AuthCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary)
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
                 )
-                Text("Choisissez votre profil :", style = MaterialTheme.typography.labelLarge, color = InkDark)
+                Text("Choisissez votre profil :", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(UserRole.registerChoices) { r ->
                         FilterChip(
@@ -669,7 +780,7 @@ private fun AuthCard(
                             label = { Text(r.shortBadge) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = if (r == UserRole.WHOLESALER) AmberAccent else EmeraldPrimary,
-                                selectedLabelColor = SurfaceWhite
+                                selectedLabelColor = Color.White
                             ),
                             modifier = Modifier.testTag("register_role_${r.key}")
                         )
@@ -682,7 +793,7 @@ private fun AuthCard(
                         "7 jours d'essai gratuit offerts pour publier vos produits !"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (role == UserRole.INDIVIDUAL) InkMuted else VerifiedGreen
+                    color = if (role == UserRole.INDIVIDUAL) MaterialTheme.colorScheme.onSurfaceVariant else VerifiedGreen
                 )
 
                 OutlinedTextField(
@@ -693,7 +804,7 @@ private fun AuthCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary)
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(FasoConstants.CITIES) { c ->
@@ -716,7 +827,7 @@ private fun AuthCard(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary)
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
             )
             OutlinedTextField(
                 value = password,
@@ -727,7 +838,7 @@ private fun AuthCard(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary)
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
             )
 
             localError?.let {
@@ -735,7 +846,7 @@ private fun AuthCard(
             }
 
             if (isLoading) {
-                Text("Connexion en cours, veuillez patienter…", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                Text("Connexion en cours, veuillez patienter…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Button(
@@ -768,15 +879,19 @@ private fun AuthCard(
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("auth_submit_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(14.dp)
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = SurfaceWhite, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Veuillez patienter…", color = SurfaceWhite)
+                    Text("Veuillez patienter…", color = MaterialTheme.colorScheme.onPrimary)
                 } else {
-                    Text(if (isRegister) "Créer mon compte" else "Se connecter", color = SurfaceWhite, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isRegister) "Créer mon compte" else "Se connecter",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -791,7 +906,7 @@ private fun createTempCameraUri(context: Context): Uri {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddProductProdSheet(
+fun AddProductProdSheet(
     isSeller: Boolean,
     defaultWhatsappPhone: String,
     onDismiss: () -> Unit,
@@ -830,7 +945,11 @@ private fun AddProductProdSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = SurfaceWhite) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -839,7 +958,7 @@ private fun AddProductProdSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Publier un produit", style = MaterialTheme.typography.headlineSmall, color = InkDark)
+            Text("Publier un produit", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
@@ -856,7 +975,7 @@ private fun AddProductProdSheet(
                         label = { Text(c) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = EmeraldPrimary,
-                            selectedLabelColor = SurfaceWhite
+                            selectedLabelColor = Color.White
                         )
                     )
                 }
@@ -879,15 +998,15 @@ private fun AddProductProdSheet(
                     onClick = {
                         galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
-                    border = BorderStroke(1.dp, EmeraldPrimary),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Galerie", color = EmeraldPrimary, maxLines = 1)
+                    Text("Galerie", color = MaterialTheme.colorScheme.primary, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
@@ -988,10 +1107,10 @@ private fun AddProductProdSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Publier le produit", color = SurfaceWhite, fontWeight = FontWeight.Bold)
+                Text("Publier le produit", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
             }
         }
     }

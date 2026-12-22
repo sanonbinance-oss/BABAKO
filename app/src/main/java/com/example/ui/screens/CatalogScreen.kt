@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,20 +26,27 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -63,32 +71,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.FasoConstants
 import com.example.data.formatFcfa
 import com.example.data.local.ProductEntity
 import com.example.ui.FasoUiState
+import com.example.ui.components.ProductGridShimmer
 import com.example.ui.components.ProductNetworkImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.AmberDark
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.BgClean
-import com.example.ui.theme.BorderLight
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.InkDark
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkSlate
-import com.example.ui.theme.SurfaceSubtle
-import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.FasoRed
 import com.example.ui.theme.VerifiedGreen
 import com.example.ui.theme.VerifiedGreenSoft
 
@@ -102,7 +108,12 @@ fun CatalogScreen(
     onSearchChanged: (String) -> Unit,
     onRefresh: () -> Unit,
     onProductClick: (ProductEntity) -> Unit,
-    onOpenSellTab: () -> Unit,
+    onSellerClick: (ProductEntity) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onOpenRequestsTab: () -> Unit,
+    onOpenPublishSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCitySheet by remember { mutableStateOf(false) }
@@ -111,19 +122,19 @@ fun CatalogScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BgClean),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
+                .widthIn(max = 760.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Modern Emerald Header with geometric subtle canvas arcs
+            // Bento Clean Header
             item {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
@@ -131,154 +142,180 @@ fun CatalogScreen(
                                 listOf(EmeraldDeep, EmeraldPrimary, EmeraldDark)
                             )
                         )
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.06f),
-                            radius = size.height * 0.85f,
-                            center = Offset(size.width * 0.92f, size.height * 0.1f)
-                        )
-                        drawCircle(
-                            color = AmberAccent.copy(alpha = 0.12f),
-                            radius = size.height * 0.5f,
-                            center = Offset(size.width * 0.08f, size.height * 0.95f)
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White,
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = AmberAccent,
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Storefront,
-                                            contentDescription = "BABAKO",
-                                            tint = SurfaceWhite,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Column {
-                                    Text(
-                                        text = "BABAKO",
-                                        style = MaterialTheme.typography.headlineSmall.copy(
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.5.sp
-                                        ),
-                                        color = SurfaceWhite
-                                    )
-                                    Text(
-                                        text = "Détail & gros au Burkina Faso",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SurfaceWhite.copy(alpha = 0.86f)
-                                    )
-                                }
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_fasogros_logo),
+                                    contentDescription = "BABAKO",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                                )
                             }
+                            Text(
+                                text = "BABAKO",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp
+                                ),
+                                color = Color.White
+                            )
+                        }
 
-                            // Quick City Selector Pill (48dp touch target height)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // City Pill Selector
                             Surface(
                                 onClick = { showCitySheet = true },
                                 shape = RoundedCornerShape(999.dp),
-                                color = SurfaceWhite.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, SurfaceWhite.copy(alpha = 0.3f)),
+                                color = Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("city_selector_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LocationOn,
-                                        contentDescription = "Ville",
-                                        tint = AmberSoft,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = AmberSoft, modifier = Modifier.size(15.dp))
                                     Text(
-                                        text = if (uiState.selectedCity == FasoConstants.ALL_BURKINA) "Burkina" else uiState.selectedCity,
+                                        text = if (uiState.selectedCity == FasoConstants.ALL_BURKINA) "Burkina" else uiState.selectedCity.take(10),
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = SurfaceWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = Color.White,
+                                        maxLines = 1
                                     )
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = SurfaceWhite,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 }
                             }
-                        }
 
-                        // Rounded Search Bar
-                        OutlinedTextField(
-                            value = uiState.searchQuery,
-                            onValueChange = onSearchChanged,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("catalog_search_input"),
-                            placeholder = {
-                                Text(
-                                    text = "Rechercher un produit, un grossiste, un quartier...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = InkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = "Rechercher",
-                                    tint = EmeraldPrimary
-                                )
-                            },
-                            trailingIcon = {
-                                if (uiState.searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onSearchChanged("") }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Effacer",
-                                            tint = InkMuted
-                                        )
+                            // Favorites Icon Button with badge
+                            IconButton(
+                                onClick = onOpenFavorites,
+                                modifier = Modifier.testTag("header_favorites_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (uiState.favoriteIds.isNotEmpty()) {
+                                            Badge(containerColor = AmberAccent) {
+                                                Text("${uiState.favoriteIds.size}", color = Color.White)
+                                            }
+                                        }
                                     }
+                                ) {
+                                    Icon(Icons.Rounded.FavoriteBorder, contentDescription = "Favoris", tint = Color.White)
                                 }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(28.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = SurfaceWhite,
-                                unfocusedContainerColor = SurfaceWhite,
-                                focusedBorderColor = AmberAccent,
-                                unfocusedBorderColor = SurfaceWhite
+                            }
+
+                            // Light / Dark Mode toggle
+                            IconButton(
+                                onClick = onToggleDarkMode,
+                                modifier = Modifier.testTag("toggle_dark_mode_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.darkModeEnabled) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = "Mode clair ou sombre",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Rounded Search Bar
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = onSearchChanged,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("catalog_search_input"),
+                        placeholder = {
+                            Text(
+                                text = "Rechercher un produit, un grossiste, un quartier...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.primary)
+                        },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchChanged("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Effacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = AmberAccent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            }
+
+            // Promo Banner Carousel (Bento style)
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        PromoBannerCard(
+                            title = "Grossistes Vérifiés",
+                            subtitle = "Achetez en gros aux meilleurs prix",
+                            icon = Icons.Rounded.Verified,
+                            gradient = listOf(Color(0xFF0F766E), Color(0xFF115E59)),
+                            accent = Color(0xFFFEF3C7),
+                            onClick = { onRoleFilterSelected("wholesaler") }
+                        )
+                    }
+                    item {
+                        PromoBannerCard(
+                            title = "Arrivages du jour",
+                            subtitle = "Nouvelles offres près de chez vous",
+                            icon = Icons.Rounded.LocalShipping,
+                            gradient = listOf(Color(0xFFD97706), Color(0xFFB45309)),
+                            accent = Color(0xFFFFFFFF),
+                            onClick = { onRoleFilterSelected("all"); onCategorySelected("Tout") }
+                        )
+                    }
+                    item {
+                        PromoBannerCard(
+                            title = "Publier une demande",
+                            subtitle = "Recevez des devis sur WhatsApp",
+                            icon = Icons.Rounded.Campaign,
+                            gradient = listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
+                            accent = Color(0xFF5EEAD4),
+                            onClick = onOpenRequestsTab
                         )
                     }
                 }
             }
 
-            // Local Categories Horizontal Chips
+            // Local Category Chips
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -289,23 +326,18 @@ fun CatalogScreen(
                         FilterChip(
                             selected = selected,
                             onClick = { onCategorySelected(cat) },
-                            label = {
-                                Text(
-                                    text = cat,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            },
+                            label = { Text(cat, style = MaterialTheme.typography.labelLarge) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldPrimary,
-                                selectedLabelColor = SurfaceWhite,
-                                containerColor = SurfaceWhite,
-                                labelColor = InkDark
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurface
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = BorderLight,
-                                selectedBorderColor = EmeraldPrimary
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary
                             ),
                             shape = RoundedCornerShape(999.dp)
                         )
@@ -333,14 +365,13 @@ fun CatalogScreen(
                                 onClick = { onRoleFilterSelected(key) },
                                 label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = if (key == "wholesaler") AmberAccent else InkDark,
-                                    selectedLabelColor = SurfaceWhite,
-                                    containerColor = SurfaceSubtle,
-                                    labelColor = InkSlate
+                                    selectedContainerColor = if (key == "wholesaler") AmberAccent else MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 border = null,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.testTag("role_filter_$key")
+                                shape = RoundedCornerShape(999.dp)
                             )
                         }
                     }
@@ -349,84 +380,26 @@ fun CatalogScreen(
                         Text(
                             text = "${uiState.filteredProducts.size} art.",
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            // Active City Banner if filtered
-            if (uiState.selectedCity != FasoConstants.ALL_BURKINA) {
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = EmeraldSoft
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "Ville : ${uiState.selectedCity}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = EmeraldDark
-                                )
-                            }
-                            IconButton(onClick = { onCitySelected(FasoConstants.ALL_BURKINA) }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Voir tout le Burkina", tint = EmeraldDark, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-
-            // States: Loading / Empty / 2-Column Modern Grid
+            // Loading Shimmer / Empty / 2-Column 20.dp Bento Grid
             if (uiState.isSyncing && uiState.filteredProducts.isEmpty()) {
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 64.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            CircularProgressIndicator(color = EmeraldPrimary)
-                            Text(
-                                text = "Chargement des produits...",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkDark
-                            )
-                            Text(
-                                text = "Les meilleures offres du Burkina arrivent",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted
-                            )
-                        }
-                    }
+                    ProductGridShimmer()
                 }
             } else if (uiState.filteredProducts.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier
@@ -437,49 +410,44 @@ fun CatalogScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = EmeraldSoft,
+                                color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.size(64.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Storefront,
-                                        contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(32.dp)
-                                    )
+                                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(32.dp))
                                 }
                             }
                             Text(
                                 text = "Aucun produit dans cette catégorie pour le moment",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = InkDark,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center
                             )
                             Text(
                                 text = "Essayez une autre ville ou publiez le premier article sur BABAKO.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = onRefresh,
-                                    colors = ButtonDefaults.buttonColors(containerColor = SurfaceSubtle),
-                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = InkDark, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Actualiser", color = InkDark)
+                                    Text("Actualiser", color = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Button(
-                                    onClick = onOpenSellTab,
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = onOpenPublishSheet,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text("Vendre", color = SurfaceWhite)
+                                    Text("Publier", color = MaterialTheme.colorScheme.onPrimary)
                                 }
                             }
                         }
@@ -494,15 +462,16 @@ fun CatalogScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         pair.forEach { product ->
-                            ModernProductGridCard(
+                            BentoProductCard(
                                 product = product,
+                                isFavorite = uiState.favoriteIds.contains(product.id),
                                 onClick = { onProductClick(product) },
+                                onSellerClick = { onSellerClick(product) },
+                                onToggleFavorite = { onToggleFavorite(product.id) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -513,7 +482,7 @@ fun CatalogScreen(
         ModalBottomSheet(
             onDismissRequest = { showCitySheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SurfaceWhite
+            containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(
                 modifier = Modifier
@@ -525,7 +494,7 @@ fun CatalogScreen(
                 Text(
                     text = "Choisir une ville",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = InkDark,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
                 FasoConstants.CITY_FILTERS.forEach { city ->
@@ -533,8 +502,8 @@ fun CatalogScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) EmeraldSoft else Color.Transparent)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .clickable {
                                 onCitySelected(city)
                                 showCitySheet = false
@@ -543,31 +512,24 @@ fun CatalogScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(
-                                imageVector = Icons.Rounded.LocationOn,
+                                Icons.Rounded.LocationOn,
                                 contentDescription = null,
-                                tint = if (selected) EmeraldPrimary else InkMuted,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = city,
+                                city,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (selected) EmeraldDark else InkDark
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                         if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Sélectionné",
-                                tint = EmeraldPrimary
-                            )
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    HorizontalDivider(color = BorderLight.copy(alpha = 0.6f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                 }
             }
         }
@@ -575,9 +537,74 @@ fun CatalogScreen(
 }
 
 @Composable
-private fun ModernProductGridCard(
+private fun PromoBannerCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    gradient: List<Color>,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .width(236.dp)
+            .height(92.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(gradient))
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(Color.White.copy(alpha = 0.08f), size.height * 0.7f, Offset(size.width * 0.92f, size.height * 0.25f))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.18f),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BentoProductCard(
     product: ProductEntity,
+    isFavorite: Boolean,
     onClick: () -> Unit,
+    onSellerClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hasWholesale = product.wholesalePrice != null && product.wholesalePrice > 0
@@ -587,25 +614,24 @@ private fun ModernProductGridCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, if (product.isBoosted) AmberAccent.copy(alpha = 0.55f) else BorderLight)
+        border = BorderStroke(1.dp, if (product.isBoosted) AmberAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.05f)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .background(SurfaceSubtle)
+                    .aspectRatio(1.02f)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 ProductNetworkImage(
                     imageUrl = product.imageUrl,
                     contentDescription = product.title,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Top-left Role badge (Amber for Grossiste)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -613,8 +639,29 @@ private fun ModernProductGridCard(
                 ) {
                     RoleBadge(roleKey = product.sellerRole)
                 }
-
-                // Bottom-left Verified badge when active subscription
+                // Heart Favorites Button (48.dp touch target)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                ) {
+                    IconButton(onClick = onToggleFavorite) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Favori",
+                                    tint = if (isFavorite) FasoRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 if (product.sellerVerified) {
                     Surface(
                         color = VerifiedGreenSoft.copy(alpha = 0.96f),
@@ -628,18 +675,10 @@ private fun ModernProductGridCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = "Vendeur Vérifié",
-                                tint = VerifiedGreen,
-                                modifier = Modifier.size(11.dp)
-                            )
+                            Icon(Icons.Rounded.Verified, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(11.dp))
                             Text(
                                 text = "Vendeur Vérifié",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
                                 color = VerifiedGreen,
                                 maxLines = 1
                             )
@@ -655,43 +694,30 @@ private fun ModernProductGridCard(
                 Text(
                     text = product.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = InkDark,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Retail Price in bold Emerald
                 Text(
                     text = formatFcfa(product.unitPrice),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = EmeraldPrimary,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Wholesale Price Amber Badge (double pricing FCFA)
                 if (hasWholesale) {
-                    Surface(
-                        color = AmberSoft,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
+                    Surface(color = AmberSoft, shape = RoundedCornerShape(8.dp)) {
                         Row(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocalOffer,
-                                contentDescription = null,
-                                tint = AmberDark,
-                                modifier = Modifier.size(11.dp)
-                            )
+                            Icon(Icons.Rounded.LocalOffer, contentDescription = null, tint = AmberDark, modifier = Modifier.size(11.dp))
                             Text(
                                 text = "${formatFcfa(product.wholesalePrice!!)} dès ${product.moq} u.",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                                 color = AmberDark,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -700,22 +726,20 @@ private fun ModernProductGridCard(
                     }
                 }
 
-                // Seller City / Neighborhood
+                // Clickable seller store name + city
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(top = 2.dp)
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSellerClick() }
+                        .padding(vertical = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocationOn,
-                        contentDescription = null,
-                        tint = InkMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
                     Text(
-                        text = product.sellerCity.ifBlank { "Burkina Faso" },
+                        text = "${product.sellerName.ifBlank { "Boutique" }} • ${product.sellerCity}",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = InkMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

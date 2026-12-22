@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppResult
 import com.example.data.AppUpdateManager
 import com.example.data.AvailableUpdate
+import com.example.data.FasoConstants
 import com.example.data.FasoGrosRepository
 import com.example.data.UpdateInstallResult
+import com.example.data.local.BuyRequestEntity
 import com.example.data.local.CartItemEntity
 import com.example.data.local.FasoGrosDatabase
 import com.example.data.local.GroupOrderEntity
@@ -35,7 +37,8 @@ import kotlinx.coroutines.launch
 
 enum class AppTab(val route: String, val label: String) {
     CATALOG("home", "Accueil"),
-    CATEGORIES("categories", "Catégories"),
+    REQUESTS("requests", "Demandes"),
+    PUBLISH("publish", "Publier"),
     CART("cart", "Panier"),
     ACCOUNT("account", "Compte")
 }
@@ -58,6 +61,16 @@ data class UpdateDialogState(
     val error: String? = null
 )
 
+data class SellerStoreInfo(
+    val sellerId: String,
+    val sellerName: String,
+    val sellerPhone: String,
+    val whatsappPhone: String,
+    val sellerCity: String,
+    val sellerRole: String,
+    val sellerVerified: Boolean
+)
+
 data class FasoUiState(
     val currentUser: UserEntity? = null,
     val products: List<ProductEntity> = emptyList(),
@@ -67,8 +80,11 @@ data class FasoUiState(
     val orders: List<OrderEntity> = emptyList(),
     val rfqRequests: List<RfqRequestEntity> = emptyList(),
     val rfqOffers: List<RfqOfferEntity> = emptyList(),
+    val buyRequests: List<BuyRequestEntity> = emptyList(),
+    val favoriteIds: Set<String> = emptySet(),
+    val darkModeEnabled: Boolean = false,
     val selectedRoleFilter: String = "all",
-    val selectedCity: String = "Tout le Burkina",
+    val selectedCity: String = FasoConstants.ALL_BURKINA,
     val selectedCategory: String = "Tout",
     val searchQuery: String = "",
     val isSyncing: Boolean = true,
@@ -84,9 +100,15 @@ sealed interface UiEvent {
 
 private data class CatalogFilter(
     val role: String = "all",
-    val city: String = "Tout le Burkina",
+    val city: String = FasoConstants.ALL_BURKINA,
     val category: String = "Tout",
     val query: String = ""
+)
+
+private data class ExtrasBundle(
+    val requests: List<BuyRequestEntity>,
+    val favorites: Set<String>,
+    val darkMode: Boolean
 )
 
 class FasoGrosViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,7 +116,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val repository = FasoGrosRepository(application, database.dao())
 
     private val _roleFilter = MutableStateFlow("all")
-    private val _cityFilter = MutableStateFlow("Tout le Burkina")
+    private val _cityFilter = MutableStateFlow(FasoConstants.ALL_BURKINA)
     private val _categoryFilter = MutableStateFlow("Tout")
     private val _searchQuery = MutableStateFlow("")
     private val _isSyncing = MutableStateFlow(true)
@@ -107,20 +129,17 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _selectedProductForDetail = MutableStateFlow<ProductEntity?>(null)
     val selectedProductForDetail: StateFlow<ProductEntity?> = _selectedProductForDetail.asStateFlow()
 
-    private val _selectedProductForOrder = MutableStateFlow<ProductEntity?>(null)
-    val selectedProductForOrder: StateFlow<ProductEntity?> = _selectedProductForOrder.asStateFlow()
+    private val _selectedSellerStore = MutableStateFlow<SellerStoreInfo?>(null)
+    val selectedSellerStore: StateFlow<SellerStoreInfo?> = _selectedSellerStore.asStateFlow()
 
-    private val _selectedProductForGroup = MutableStateFlow<ProductEntity?>(null)
-    val selectedProductForGroup: StateFlow<ProductEntity?> = _selectedProductForGroup.asStateFlow()
-
-    private val _selectedGroupToJoin = MutableStateFlow<GroupOrderEntity?>(null)
-    val selectedGroupToJoin: StateFlow<GroupOrderEntity?> = _selectedGroupToJoin.asStateFlow()
-
-    private val _showCartSheet = MutableStateFlow(false)
-    val showCartSheet: StateFlow<Boolean> = _showCartSheet.asStateFlow()
+    private val _showFavoritesSheet = MutableStateFlow(false)
+    val showFavoritesSheet: StateFlow<Boolean> = _showFavoritesSheet.asStateFlow()
 
     private val _showOrdersSheet = MutableStateFlow(false)
     val showOrdersSheet: StateFlow<Boolean> = _showOrdersSheet.asStateFlow()
+
+    private val _showPublishSheet = MutableStateFlow(false)
+    val showPublishSheet: StateFlow<Boolean> = _showPublishSheet.asStateFlow()
 
     private val _adminState = MutableStateFlow(AdminDashboardState())
     val adminState: StateFlow<AdminDashboardState> = _adminState.asStateFlow()
@@ -152,15 +171,25 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         MetaBundle(rfqs, offers, syncing, loaded, authLoading)
     }
 
+    private val extrasData = combine(
+        repository.buyRequests,
+        repository.favoriteIds,
+        repository.darkModeEnabled
+    ) { reqs, favs, dark ->
+        ExtrasBundle(reqs, favs, dark)
+    }
+
     val uiState: StateFlow<FasoUiState> = combine(
         coreData,
         metaData,
+        extrasData,
         filters
-    ) { core, meta, filter ->
+    ) { core, meta, extras, filter ->
         val q = filter.query.trim().lowercase()
         val filtered = core.products.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
-            val matchCity = filter.city == "Tout le Burkina" || filter.city == "Toutes" || p.sellerCity.contains(filter.city, ignoreCase = true)
+            val matchCity = filter.city == FasoConstants.ALL_BURKINA || filter.city == "Toutes" ||
+                p.sellerCity.contains(filter.city, ignoreCase = true)
             val matchCat = filter.category == "Tout" || p.category == filter.category
             val matchQ = q.isEmpty() ||
                 p.title.lowercase().contains(q) ||
@@ -179,6 +208,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             orders = core.orders,
             rfqRequests = meta.rfqs,
             rfqOffers = meta.offers,
+            buyRequests = extras.requests,
+            favoriteIds = extras.favorites,
+            darkModeEnabled = extras.darkMode,
             selectedRoleFilter = filter.role,
             selectedCity = filter.city,
             selectedCategory = filter.category,
@@ -252,16 +284,52 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleDarkMode() {
+        viewModelScope.launch {
+            repository.setDarkMode(!uiState.value.darkModeEnabled)
+        }
+    }
+
     fun updateRoleFilter(role: String) { _roleFilter.value = role }
     fun updateCity(city: String) { _cityFilter.value = city }
     fun updateCategory(category: String) { _categoryFilter.value = category }
     fun updateSearchQuery(query: String) { _searchQuery.value = query }
-    fun openProductDetail(product: ProductEntity?) { _selectedProductForDetail.value = product }
-    fun openOrderSheet(product: ProductEntity?) { _selectedProductForOrder.value = product }
-    fun openCreateGroupSheet(product: ProductEntity?) { _selectedProductForGroup.value = product }
-    fun openJoinGroupSheet(group: GroupOrderEntity?) { _selectedGroupToJoin.value = group }
-    fun setCartVisible(visible: Boolean) { _showCartSheet.value = visible }
+
+    fun openProductDetail(product: ProductEntity?) {
+        _selectedProductForDetail.value = product
+        if (product != null) {
+            viewModelScope.launch { repository.trackProductView(product.id) }
+        }
+    }
+
+    fun trackWhatsappClick(productId: String) {
+        viewModelScope.launch { repository.trackProductWhatsappClick(productId) }
+    }
+
+    fun openSellerStore(product: ProductEntity) {
+        _selectedSellerStore.value = SellerStoreInfo(
+            sellerId = product.sellerId,
+            sellerName = product.sellerName.ifBlank { "Boutique BABAKO" },
+            sellerPhone = product.sellerPhone,
+            whatsappPhone = product.whatsappPhone.ifBlank { product.sellerPhone },
+            sellerCity = product.sellerCity.ifBlank { "Burkina Faso" },
+            sellerRole = product.sellerRole,
+            sellerVerified = product.sellerVerified
+        )
+    }
+
+    fun closeSellerStore() { _selectedSellerStore.value = null }
+    fun setFavoritesVisible(visible: Boolean) { _showFavoritesSheet.value = visible }
     fun setOrdersVisible(visible: Boolean) { _showOrdersSheet.value = visible }
+    fun setPublishVisible(visible: Boolean) { _showPublishSheet.value = visible }
+
+    fun toggleFavorite(productId: String) {
+        val isFav = uiState.value.favoriteIds.contains(productId)
+        viewModelScope.launch {
+            repository.toggleFavorite(productId, isFav)
+            emit(if (isFav) "Retiré des favoris" else "Ajouté aux favoris")
+        }
+    }
 
     fun syncFromServer(silent: Boolean = false) {
         viewModelScope.launch {
@@ -276,6 +344,25 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             }
             _hasLoadedOnce.value = true
             _isSyncing.value = false
+        }
+    }
+
+    fun createBuyRequest(title: String, quantity: Int, city: String, maxBudget: Int?, phone: String?) {
+        if (!requireSignedIn()) return
+        viewModelScope.launch {
+            handleResult(repository.createBuyRequest(title, quantity, city, maxBudget, phone))
+        }
+    }
+
+    fun deleteBuyRequest(id: String) {
+        viewModelScope.launch {
+            handleResult(repository.deleteBuyRequest(id))
+        }
+    }
+
+    fun refreshBuyRequests() {
+        viewModelScope.launch {
+            repository.refreshBuyRequests()
         }
     }
 
@@ -305,6 +392,11 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
 
     fun logout() {
         viewModelScope.launch {
+            _selectedProductForDetail.value = null
+            _selectedSellerStore.value = null
+            _showFavoritesSheet.value = false
+            _showOrdersSheet.value = false
+            _showPublishSheet.value = false
             repository.logout()
             emit("Déconnecté.")
         }
@@ -338,50 +430,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             when (val res = repository.checkoutCart(items)) {
                 is AppResult.Success -> {
-                    _showCartSheet.value = false
                     _showOrdersSheet.value = true
                     emit(res.message ?: "Commande enregistrée !")
-                }
-                is AppResult.Error -> emit(res.message, isError = true)
-            }
-        }
-    }
-
-    fun placeOrder(product: ProductEntity, qty: Int) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch {
-            when (val res = repository.createOrder(product.id, qty)) {
-                is AppResult.Success -> {
-                    _selectedProductForOrder.value = null
-                    _selectedProductForDetail.value = null
-                    _showOrdersSheet.value = true
-                    emit(res.message ?: "Commande enregistrée !")
-                }
-                is AppResult.Error -> emit(res.message, isError = true)
-            }
-        }
-    }
-
-    fun launchGroupOrder(product: ProductEntity, targetQty: Int, initialQty: Int) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch {
-            when (val res = repository.createGroupOrder(product.id, targetQty, initialQty)) {
-                is AppResult.Success -> {
-                    _selectedProductForGroup.value = null
-                    emit(res.message ?: "Achat groupé ouvert !")
-                }
-                is AppResult.Error -> emit(res.message, isError = true)
-            }
-        }
-    }
-
-    fun joinGroupOrder(group: GroupOrderEntity, qty: Int) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch {
-            when (val res = repository.joinGroupOrder(group.id, qty)) {
-                is AppResult.Success -> {
-                    _selectedGroupToJoin.value = null
-                    emit(res.message ?: "Participation enregistrée !")
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
@@ -424,6 +474,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                     stockQty = stockQty
                 )
             )
+            _showPublishSheet.value = false
         }
     }
 
@@ -464,26 +515,6 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun reportDispute(orderId: String) {
         viewModelScope.launch {
             handleResult(repository.reportDispute(orderId))
-        }
-    }
-
-    fun publishRfq(title: String, qty: Int, city: String) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch { handleResult(repository.createRfq(title, qty, city)) }
-    }
-
-    fun submitOffer(rfqId: String, price: Int, delay: String) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch { handleResult(repository.submitOffer(rfqId, price, delay)) }
-    }
-
-    fun unlockOffer(offerId: String) {
-        if (!requireSignedIn()) return
-        viewModelScope.launch {
-            when (val res = repository.unlockOffer(offerId)) {
-                is AppResult.Success -> emit(res.message ?: "Contact débloqué !")
-                is AppResult.Error -> emit(res.message, isError = true)
-            }
         }
     }
 
@@ -547,7 +578,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
 
     private fun requireSignedIn(): Boolean {
         if (uiState.value.currentUser == null) {
-            emit("Connectez-vous d'abord dans l'onglet Compte.", isError = true)
+            emit("Créez votre compte ou connectez-vous d'abord.", isError = true)
             _events.tryEmit(UiEvent.NavigateToTab(AppTab.ACCOUNT))
             return false
         }

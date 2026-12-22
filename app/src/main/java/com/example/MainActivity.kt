@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,18 +21,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ShoppingCart
@@ -44,27 +49,31 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,23 +84,25 @@ import com.example.ui.AppTab
 import com.example.ui.FasoGrosViewModel
 import com.example.ui.UiEvent
 import com.example.ui.screens.AccountScreen
+import com.example.ui.screens.AddProductProdSheet
+import com.example.ui.screens.BuyRequestsScreen
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CatalogScreen
-import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.GuestOnboardingShell
 import com.example.ui.screens.OrdersScreen
 import com.example.ui.screens.ProductDetailScreen
+import com.example.ui.screens.SellerStoreScreen
+import com.example.ui.screens.SplashIntroScreen
 import com.example.ui.theme.AmberAccent
-import com.example.ui.theme.BgClean
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldSoft
 import com.example.ui.theme.FasoGrosTheme
 import com.example.ui.theme.FasoRed
 import com.example.ui.theme.InkDark
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkSlate
 import com.example.ui.theme.SurfaceWhite
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,14 +112,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(SurfaceWhite.toArgb(), InkDark.toArgb())
         )
         setContent {
-            FasoGrosTheme {
-                FasoGrosApp()
+            val vm: FasoGrosViewModel = viewModel()
+            val uiState by vm.uiState.collectAsStateWithLifecycle()
+            FasoGrosTheme(darkTheme = uiState.darkModeEnabled) {
+                FasoGrosApp(vm = vm)
             }
         }
     }
 }
 
-private data class NavItem(
+private data class NavTabSpec(
     val tab: AppTab,
     val label: String,
     val selectedIcon: ImageVector,
@@ -122,14 +135,21 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val adminState by vm.adminState.collectAsStateWithLifecycle()
     val updateState by vm.updateState.collectAsStateWithLifecycle()
     val detailProduct by vm.selectedProductForDetail.collectAsStateWithLifecycle()
+    val sellerStore by vm.selectedSellerStore.collectAsStateWithLifecycle()
+    val showFavorites by vm.showFavoritesSheet.collectAsStateWithLifecycle()
     val showOrders by vm.showOrdersSheet.collectAsStateWithLifecycle()
+    val showPublish by vm.showPublishSheet.collectAsStateWithLifecycle()
 
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.CATALOG) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var lastSnackIsError by remember { mutableStateOf(false) }
 
-    val isSeller = uiState.currentUser?.role == "merchant" || uiState.currentUser?.role == "wholesaler"
+    val user = uiState.currentUser
+    val isSeller = user?.role == "merchant" || user?.role == "wholesaler"
+    val isExpiredSeller = isSeller && user?.isSuperAdmin != true && user?.subscriptionStatus == "expired"
     val cartCount = uiState.cartItems.size
 
     LaunchedEffect(vm) {
@@ -139,199 +159,273 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     lastSnackIsError = event.isError
                     snackbarHostState.showSnackbar(event.text)
                 }
-                is UiEvent.NavigateToTab -> currentTab = event.tab
+                is UiEvent.NavigateToTab -> {
+                    if (event.tab == AppTab.PUBLISH) {
+                        vm.setPublishVisible(true)
+                    } else {
+                        currentTab = event.tab
+                    }
+                }
                 is UiEvent.OpenUrl -> openExternalUrl(context, event.url)
             }
         }
     }
 
-    val navItems = remember(isSeller, cartCount) {
-        listOf(
-            NavItem(AppTab.CATALOG, "Accueil", Icons.Rounded.Home, Icons.Outlined.Home),
-            NavItem(AppTab.CATEGORIES, "Catégories", Icons.Rounded.GridView, Icons.Outlined.GridView),
-            NavItem(AppTab.CART, "Panier", Icons.Rounded.ShoppingCart, Icons.Outlined.ShoppingCart, badgeCount = cartCount),
-            NavItem(
-                AppTab.ACCOUNT,
-                if (isSeller) "Ma Boutique" else "Compte",
-                if (isSeller) Icons.Rounded.Storefront else Icons.Rounded.Person,
-                if (isSeller) Icons.Outlined.Storefront else Icons.Outlined.Person
-            )
-        )
+    val openPublishAction: () -> Unit = {
+        if (isExpiredSeller) {
+            currentTab = AppTab.ACCOUNT
+            lastSnackIsError = true
+            scope.launch {
+                snackbarHostState.showSnackbar("Abonnement expiré : renouvelez sur WhatsApp pour publier.")
+            }
+        } else {
+            vm.setPublishVisible(true)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = BgClean,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = {
-                SnackbarHost(hostState = snackbarHostState) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = if (lastSnackIsError) FasoRed else InkDark,
-                        contentColor = SurfaceWhite,
-                        shape = RoundedCornerShape(12.dp)
+        when {
+            showSplash -> {
+                SplashIntroScreen(onFinished = { showSplash = false })
+            }
+
+            user == null -> {
+                // Restricted 3-tab guest roadmap shell when signed out
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = if (lastSnackIsError) FasoRed else MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                        }
+                    }
+                ) { _ ->
+                    GuestOnboardingShell(
+                        isAuthLoading = uiState.isAuthLoading,
+                        darkModeEnabled = uiState.darkModeEnabled,
+                        onToggleDarkMode = vm::toggleDarkMode,
+                        onLogin = vm::login,
+                        onRegister = vm::register
                     )
                 }
-            },
-            bottomBar = {
-                NavigationBar(containerColor = SurfaceWhite, tonalElevation = 6.dp) {
-                    navItems.forEach { item ->
-                        val selected = currentTab == item.tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { currentTab = item.tab },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (item.badgeCount > 0) {
-                                            Badge(containerColor = AmberAccent) {
-                                                Text(
-                                                    text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
-                                                    color = SurfaceWhite,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                                                )
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = item.label,
-                                        modifier = Modifier.size(23.dp)
-                                    )
+            }
+
+            else -> {
+                // Full 5-tab authenticated 2027 Bento marketplace
+                val navTabs = remember(isSeller, cartCount) {
+                    listOf(
+                        NavTabSpec(AppTab.CATALOG, "Accueil", Icons.Rounded.Home, Icons.Outlined.Home),
+                        NavTabSpec(AppTab.REQUESTS, "Demandes", Icons.Rounded.Campaign, Icons.Outlined.Campaign),
+                        NavTabSpec(AppTab.PUBLISH, "Publier", Icons.Rounded.Add, Icons.Rounded.Add),
+                        NavTabSpec(AppTab.CART, "Panier", Icons.Rounded.ShoppingCart, Icons.Outlined.ShoppingCart, badgeCount = cartCount),
+                        NavTabSpec(
+                            AppTab.ACCOUNT,
+                            if (isSeller) "Boutique" else "Compte",
+                            if (isSeller) Icons.Rounded.Storefront else Icons.Rounded.Person,
+                            if (isSeller) Icons.Outlined.Storefront else Icons.Outlined.Person
+                        )
+                    )
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = if (lastSnackIsError) FasoRed else MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        BabakoFiveTabBar(
+                            tabs = navTabs,
+                            currentTab = currentTab,
+                            onSelectTab = { tab ->
+                                if (tab == AppTab.PUBLISH) {
+                                    openPublishAction()
+                                } else {
+                                    currentTab = tab
                                 }
-                            },
-                            label = {
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = EmeraldPrimary,
-                                selectedTextColor = EmeraldPrimary,
-                                indicatorColor = EmeraldSoft,
-                                unselectedIconColor = InkMuted,
-                                unselectedTextColor = InkMuted
-                            ),
-                            modifier = Modifier.testTag("nav_${item.tab.route}")
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = innerPadding.calculateBottomPadding())
+                    ) {
+                        when (currentTab) {
+                            AppTab.CATALOG, AppTab.PUBLISH -> CatalogScreen(
+                                uiState = uiState,
+                                onRoleFilterSelected = vm::updateRoleFilter,
+                                onCitySelected = vm::updateCity,
+                                onCategorySelected = vm::updateCategory,
+                                onSearchChanged = vm::updateSearchQuery,
+                                onRefresh = { vm.syncFromServer(silent = false) },
+                                onProductClick = { vm.openProductDetail(it) },
+                                onSellerClick = { vm.openSellerStore(it) },
+                                onToggleFavorite = vm::toggleFavorite,
+                                onOpenFavorites = { vm.setFavoritesVisible(true) },
+                                onToggleDarkMode = vm::toggleDarkMode,
+                                onOpenRequestsTab = { currentTab = AppTab.REQUESTS },
+                                onOpenPublishSheet = openPublishAction
+                            )
+                            AppTab.REQUESTS -> BuyRequestsScreen(
+                                uiState = uiState,
+                                onCreateRequest = vm::createBuyRequest,
+                                onDeleteRequest = vm::deleteBuyRequest
+                            )
+                            AppTab.CART -> CartScreen(
+                                uiState = uiState,
+                                onRemoveItem = vm::removeFromCart,
+                                onCheckout = vm::checkoutCart,
+                                onOpenCatalog = { currentTab = AppTab.CATALOG },
+                                onOpenOrders = { vm.setOrdersVisible(true) }
+                            )
+                            AppTab.ACCOUNT -> AccountScreen(
+                                uiState = uiState,
+                                adminState = adminState,
+                                onLogin = vm::login,
+                                onRegister = vm::register,
+                                onLogout = vm::logout,
+                                onDeleteAccount = vm::deleteAccountPermanently,
+                                onCreateProduct = vm::createProductWithOptionalPhoto,
+                                onUpdateStock = vm::updateStock,
+                                onOpenOrders = { vm.setOrdersVisible(true) },
+                                onOpenFavorites = { vm.setFavoritesVisible(true) },
+                                onToggleDarkMode = vm::toggleDarkMode,
+                                onLoadAdmin = vm::loadAdminDashboard,
+                                onUpdateSubscription = vm::updateUserSubscription,
+                                onModerateProduct = vm::moderateProduct,
+                                onDeleteProduct = vm::deleteAdminProduct,
+                                onVerifyWholesaler = vm::verifyWholesaler,
+                                onResolveDispute = vm::resolveDispute
+                            )
+                        }
+                    }
+                }
+
+                // Full-screen Favorites overlay
+                AnimatedVisibility(
+                    visible = showFavorites,
+                    enter = fadeIn() + slideInVertically { it / 6 },
+                    exit = fadeOut() + slideOutVertically { it / 6 }
+                ) {
+                    FavoritesScreen(
+                        allProducts = uiState.products,
+                        favoriteIds = uiState.favoriteIds,
+                        onBack = { vm.setFavoritesVisible(false) },
+                        onProductClick = { vm.openProductDetail(it) },
+                        onSellerClick = { vm.openSellerStore(it) },
+                        onToggleFavorite = vm::toggleFavorite
+                    )
+                }
+
+                // Full-screen Seller Store overlay
+                AnimatedVisibility(
+                    visible = sellerStore != null,
+                    enter = fadeIn() + slideInVertically { it / 6 },
+                    exit = fadeOut() + slideOutVertically { it / 6 }
+                ) {
+                    sellerStore?.let { store ->
+                        SellerStoreScreen(
+                            seller = store,
+                            allProducts = uiState.products,
+                            favoriteIds = uiState.favoriteIds,
+                            onBack = { vm.closeSellerStore() },
+                            onProductClick = { vm.openProductDetail(it) },
+                            onToggleFavorite = vm::toggleFavorite
                         )
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = innerPadding.calculateBottomPadding())
-            ) {
-                when (currentTab) {
-                    AppTab.CATALOG -> CatalogScreen(
-                        uiState = uiState,
-                        onRoleFilterSelected = vm::updateRoleFilter,
-                        onCitySelected = vm::updateCity,
-                        onCategorySelected = vm::updateCategory,
-                        onSearchChanged = vm::updateSearchQuery,
-                        onRefresh = { vm.syncFromServer(silent = false) },
-                        onProductClick = { vm.openProductDetail(it) },
-                        onOpenSellTab = { currentTab = AppTab.ACCOUNT }
-                    )
-                    AppTab.CATEGORIES -> CategoriesScreen(
-                        uiState = uiState,
-                        onSelectCategory = { cat ->
-                            vm.updateCategory(cat)
-                            currentTab = AppTab.CATALOG
+
+                // Full-screen Orders overlay (from Cart or Account)
+                AnimatedVisibility(
+                    visible = showOrders,
+                    enter = fadeIn() + slideInVertically { it / 6 },
+                    exit = fadeOut() + slideOutVertically { it / 6 }
+                ) {
+                    BackHandler { vm.setOrdersVisible(false) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(EmeraldDeep)
+                                .statusBarsPadding()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { vm.setOrdersVisible(false) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Retour",
+                                    tint = Color.White
+                                )
+                            }
+                            Text(
+                                text = "Mes Commandes",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White
+                            )
+                        }
+                        OrdersScreen(
+                            uiState = uiState,
+                            onPayOrder = { orderId -> vm.initiatePayment("order", orderId) },
+                            onShipOrder = vm::shipOrder,
+                            onConfirmDeliveryPin = vm::confirmDelivery,
+                            onReportDispute = vm::reportDispute,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Full-screen Product Detail View
+                AnimatedVisibility(
+                    visible = detailProduct != null,
+                    enter = fadeIn() + slideInVertically { it / 5 },
+                    exit = fadeOut() + slideOutVertically { it / 5 }
+                ) {
+                    detailProduct?.let { product ->
+                        ProductDetailScreen(
+                            product = product,
+                            isFavorite = uiState.favoriteIds.contains(product.id),
+                            onToggleFavorite = { vm.toggleFavorite(product.id) },
+                            onSellerClick = { vm.openSellerStore(it) },
+                            onWhatsappTracked = { vm.trackWhatsappClick(product.id) },
+                            onDismiss = { vm.openProductDetail(null) },
+                            onAddToCart = { p, qty -> vm.addToCart(p, qty) }
+                        )
+                    }
+                }
+
+                // Central Publish Product Bottom Sheet
+                if (showPublish) {
+                    AddProductProdSheet(
+                        isSeller = user.role != "individual",
+                        defaultWhatsappPhone = user.phone,
+                        onDismiss = { vm.setPublishVisible(false) },
+                        onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock ->
+                            vm.createProductWithOptionalPhoto(title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock)
+                            vm.setPublishVisible(false)
                         }
                     )
-                    AppTab.CART -> CartScreen(
-                        uiState = uiState,
-                        onRemoveItem = vm::removeFromCart,
-                        onCheckout = vm::checkoutCart,
-                        onOpenCatalog = { currentTab = AppTab.CATALOG },
-                        onOpenOrders = { vm.setOrdersVisible(true) }
-                    )
-                    AppTab.ACCOUNT -> AccountScreen(
-                        uiState = uiState,
-                        adminState = adminState,
-                        onLogin = vm::login,
-                        onRegister = vm::register,
-                        onLogout = vm::logout,
-                        onDeleteAccount = vm::deleteAccountPermanently,
-                        onCreateProduct = vm::createProductWithOptionalPhoto,
-                        onUpdateStock = vm::updateStock,
-                        onOpenOrders = { vm.setOrdersVisible(true) },
-                        onLoadAdmin = vm::loadAdminDashboard,
-                        onUpdateSubscription = vm::updateUserSubscription,
-                        onModerateProduct = vm::moderateProduct,
-                        onDeleteProduct = vm::deleteAdminProduct,
-                        onVerifyWholesaler = vm::verifyWholesaler,
-                        onResolveDispute = vm::resolveDispute
-                    )
                 }
-            }
-        }
-
-        // Full-screen Orders overlay (from Cart or Account)
-        AnimatedVisibility(
-            visible = showOrders,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 }
-        ) {
-            BackHandler { vm.setOrdersVisible(false) }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(BgClean)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(EmeraldDeep)
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { vm.setOrdersVisible(false) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Retour",
-                            tint = SurfaceWhite
-                        )
-                    }
-                    Text(
-                        text = "Mes Commandes",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = SurfaceWhite
-                    )
-                }
-                OrdersScreen(
-                    uiState = uiState,
-                    onPayOrder = { orderId -> vm.initiatePayment("order", orderId) },
-                    onShipOrder = vm::shipOrder,
-                    onConfirmDeliveryPin = vm::confirmDelivery,
-                    onReportDispute = vm::reportDispute,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Full-screen Product Detail View
-        AnimatedVisibility(
-            visible = detailProduct != null,
-            enter = fadeIn() + slideInVertically { it / 5 },
-            exit = fadeOut() + slideOutVertically { it / 5 }
-        ) {
-            detailProduct?.let { product ->
-                ProductDetailScreen(
-                    product = product,
-                    onDismiss = { vm.openProductDetail(null) },
-                    onAddToCart = { p, qty -> vm.addToCart(p, qty) }
-                )
             }
         }
     }
@@ -340,12 +434,12 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     updateState.availableUpdate?.let { update ->
         AlertDialog(
             onDismissRequest = { vm.dismissUpdateDialog() },
-            containerColor = SurfaceWhite,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Text(
                     text = "Nouvelle mise à jour BABAKO disponible",
                     style = MaterialTheme.typography.titleLarge,
-                    color = InkDark
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
@@ -353,13 +447,13 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     Text(
                         text = "Version ${update.versionName} prête à installer.",
                         style = MaterialTheme.typography.titleSmall,
-                        color = EmeraldPrimary
+                        color = MaterialTheme.colorScheme.primary
                     )
                     if (update.releaseNotes.isNotBlank()) {
                         Text(
                             text = update.releaseNotes.take(400),
                             style = MaterialTheme.typography.bodySmall,
-                            color = InkSlate
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (updateState.isDownloading) {
@@ -367,12 +461,12 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                         LinearProgressIndicator(
                             progress = { updateState.progress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
-                            color = EmeraldPrimary
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = if (pct > 0) "Téléchargement : $pct %" else "Téléchargement en cours…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = InkDark
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     updateState.error?.let { err ->
@@ -388,7 +482,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                 Button(
                     onClick = { vm.startAppUpdate(context) },
                     enabled = !updateState.isDownloading,
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
@@ -397,17 +491,144 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                             updateState.needsPermission -> "Installer la mise à jour"
                             else -> "Mettre à jour maintenant"
                         },
-                        color = SurfaceWhite
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
             },
             dismissButton = {
                 if (!updateState.isDownloading) {
                     TextButton(onClick = { vm.dismissUpdateDialog() }) {
-                        Text("Plus tard", color = InkSlate)
+                        Text("Plus tard", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun BabakoFiveTabBar(
+    tabs: List<NavTabSpec>,
+    currentTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(68.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            tabs.forEach { item ->
+                if (item.tab == AppTab.PUBLISH) {
+                    // Highlighted central Emerald "Publier" action pill
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(bounded = false, radius = 28.dp),
+                                role = Role.Button,
+                                onClick = { onSelectTab(AppTab.PUBLISH) }
+                            )
+                            .padding(vertical = 6.dp)
+                            .testTag("nav_publish"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = EmeraldPrimary,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(width = 50.dp, height = 34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Publier un produit",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    val selected = currentTab == item.tab
+                    val activeTint = MaterialTheme.colorScheme.primary
+                    val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(bounded = true),
+                                role = Role.Tab,
+                                onClick = { onSelectTab(item.tab) }
+                            )
+                            .padding(vertical = 8.dp)
+                            .testTag("nav_${item.tab.route}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                                )
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (item.badgeCount > 0) {
+                                        Badge(containerColor = AmberAccent) {
+                                            Text(
+                                                text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label,
+                                    tint = if (selected) activeTint else inactiveTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) activeTint else inactiveTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }

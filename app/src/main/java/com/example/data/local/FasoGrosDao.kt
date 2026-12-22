@@ -110,6 +110,39 @@ interface FasoGrosDao {
         insertRfqOffers(offers)
     }
 
+    // Buy requests cache
+    @Query("SELECT * FROM cached_buy_requests ORDER BY createdAt DESC")
+    fun observeBuyRequests(): Flow<List<BuyRequestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBuyRequests(items: List<BuyRequestEntity>)
+
+    @Query("DELETE FROM cached_buy_requests")
+    suspend fun clearBuyRequests()
+
+    @Transaction
+    suspend fun replaceBuyRequests(items: List<BuyRequestEntity>) {
+        clearBuyRequests()
+        insertBuyRequests(items)
+    }
+
+    // Favorites (kept locally across restarts)
+    @Query("SELECT productId FROM favorite_products ORDER BY savedAt DESC")
+    fun observeFavoriteIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addFavorite(item: FavoriteProductEntity)
+
+    @Query("DELETE FROM favorite_products WHERE productId = :productId")
+    suspend fun removeFavorite(productId: String)
+
+    // Local instant stat increments
+    @Query("UPDATE cached_products SET viewsCount = viewsCount + 1 WHERE id = :productId")
+    suspend fun incrementLocalProductViews(productId: String)
+
+    @Query("UPDATE cached_products SET whatsappClicks = whatsappClicks + 1 WHERE id = :productId")
+    suspend fun incrementLocalProductWhatsappClicks(productId: String)
+
     @Transaction
     suspend fun clearSessionCache() {
         clearUsers()

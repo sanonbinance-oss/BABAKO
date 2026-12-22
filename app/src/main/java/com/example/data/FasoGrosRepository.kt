@@ -4,12 +4,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
+import com.example.data.local.BuyRequestEntity
 import com.example.data.local.CartItemEntity
 import com.example.data.local.FasoGrosDao
+import com.example.data.local.FavoriteProductEntity
 import com.example.data.local.GroupOrderEntity
 import com.example.data.local.OrderEntity
 import com.example.data.local.ProductEntity
@@ -24,6 +27,7 @@ import com.example.data.remote.AdminSubscriptionRequestDto
 import com.example.data.remote.AdminUserDto
 import com.example.data.remote.ApiClientFactory
 import com.example.data.remote.ConfirmDeliveryRequestDto
+import com.example.data.remote.CreateBuyRequestDto
 import com.example.data.remote.CreateGroupOrderRequestDto
 import com.example.data.remote.CreateOrderRequestDto
 import com.example.data.remote.CreateProductRequestDto
@@ -44,6 +48,7 @@ import com.example.data.remote.VerifyWholesalerRequestDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -70,6 +75,7 @@ class FasoGrosRepository(
 ) {
     private object Keys {
         val JWT_TOKEN = stringPreferencesKey("jwt_token")
+        val DARK_MODE = booleanPreferencesKey("dark_mode_enabled")
     }
 
     @Volatile
@@ -84,6 +90,13 @@ class FasoGrosRepository(
     val orders: Flow<List<OrderEntity>> = dao.observeOrders()
     val rfqRequests: Flow<List<RfqRequestEntity>> = dao.observeRfqRequests()
     val rfqOffers: Flow<List<RfqOfferEntity>> = dao.observeRfqOffers()
+    val buyRequests: Flow<List<BuyRequestEntity>> = dao.observeBuyRequests()
+    val favoriteIds: Flow<Set<String>> = dao.observeFavoriteIds().map { it.toSet() }
+    val darkModeEnabled: Flow<Boolean> = context.prodDataStore.data.map { it[Keys.DARK_MODE] ?: false }
+
+    suspend fun setDarkMode(enabled: Boolean) = withContext(Dispatchers.IO) {
+        context.prodDataStore.edit { it[Keys.DARK_MODE] = enabled }
+    }
 
     suspend fun initializeSession() = withContext(Dispatchers.IO) {
         val prefs = context.prodDataStore.data.first()
@@ -95,6 +108,22 @@ class FasoGrosRepository(
             // Priorité absolue : chargement du catalogue produits
             val fetchedProducts = api.getProducts()
             dao.replaceProducts(fetchedProducts.map { it.toEntity() })
+
+            runCatching { api.getBuyRequests() }.onSuccess { reqs ->
+                dao.replaceBuyRequests(reqs.map {
+                    BuyRequestEntity(
+                        id = it.id,
+                        userId = it.userId,
+                        userName = it.userName,
+                        userPhone = it.userPhone,
+                        title = it.title,
+                        quantity = it.quantity,
+                        city = it.city,
+                        maxBudget = it.maxBudget,
+                        createdAt = it.createdAt
+                    )
+                })
+            }
 
             // Chargements secondaires tolérants aux erreurs temporaires
             runCatching { api.getGroupOrders() }.onSuccess { fetchedGroups ->
@@ -485,6 +514,72 @@ class FasoGrosRepository(
         }
     }
 
+    // Demandes d'achat express (Buy Requests)
+    suspend fun refreshBuyRequests(): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val reqs = api.getBuyRequests()
+            dao.replaceBuyRequests(reqs.map {
+                BuyRequestEntity(
+                    id = it.id,
+                    userId = it.userId,
+                    userName = it.userName,
+                    userPhone = it.userPhone,
+                    title = it.title,
+                    quantity = it.quantity,
+                    city = it.city,
+                    maxBudget = it.maxBudget,
+                    createdAt = it.createdAt
+                )
+            })
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun createBuyRequest(
+        title: String,
+        quantity: Int,
+        city: String,
+        maxBudget: Int?,
+        userPhone: String?
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            api.createBuyRequest(CreateBuyRequestDto(title.trim(), quantity.coerceAtLeast(1), city.trim(), maxBudget, userPhone?.trim()))
+            refreshBuyRequests()
+            AppResult.Success(Unit, "Demande d'achat publiée !")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun deleteBuyRequest(id: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            api.deleteBuyRequest(id)
+            refreshBuyRequests()
+            AppResult.Success(Unit, "Demande supprimée.")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    // Favoris locaux persistants
+    suspend fun toggleFavorite(productId: String, currentlyFavorite: Boolean) = withContext(Dispatchers.IO) {
+        if (currentlyFavorite) dao.removeFavorite(productId)
+        else dao.addFavorite(FavoriteProductEntity(productId))
+    }
+
+    // Statistiques vendeur (vues & clics WhatsApp)
+    suspend fun trackProductView(productId: String) = withContext(Dispatchers.IO) {
+        runCatching { dao.incrementLocalProductViews(productId) }
+        runCatching { api.trackProductView(productId) }
+    }
+
+    suspend fun trackProductWhatsappClick(productId: String) = withContext(Dispatchers.IO) {
+        runCatching { dao.incrementLocalProductWhatsappClicks(productId) }
+        runCatching { api.trackProductWhatsappClick(productId) }
+    }
+
     // Super-Admin actions
     suspend fun fetchAdminDashboard(): AppResult<AdminDashboardPayload> = withContext(Dispatchers.IO) {
         try {
@@ -617,6 +712,8 @@ class FasoGrosRepository(
         moq = moq,
         stockQty = stockQty,
         isBoosted = isBoosted,
+        viewsCount = viewsCount,
+        whatsappClicks = whatsappClicks,
         isActive = isActive
     )
 }
