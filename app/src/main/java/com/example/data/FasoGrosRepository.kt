@@ -49,6 +49,7 @@ import org.json.JSONObject
 import retrofit2.HttpException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 private val Context.prodDataStore by preferencesDataStore(name = "fasogros_prod_prefs")
 
@@ -527,7 +528,8 @@ class FasoGrosRepository(
                 "Erreur serveur (${e.code()})"
             }
         }
-        is IOException -> "Serveur PostgreSQL injoignable ($cachedBaseUrl). Vérifiez votre connexion ou l'URL API."
+        is SocketTimeoutException -> "Délai dépassé (60s) : le serveur BABAKO est peut-être en cours de réveil sur Render. Réessayez dans un instant."
+        is IOException -> "Serveur BABAKO injoignable ($cachedBaseUrl). Vérifiez votre connexion Internet."
         else -> e.localizedMessage ?: "Une erreur inattendue est survenue."
     }
 

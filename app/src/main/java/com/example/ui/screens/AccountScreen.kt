@@ -45,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -160,7 +161,12 @@ fun AccountScreen(
 
             if (user == null) {
                 item {
-                    AuthCard(onLogin = onLogin, onRegister = onRegister, modifier = Modifier.padding(horizontal = 16.dp))
+                    AuthCard(
+                        isLoading = uiState.isAuthLoading,
+                        onLogin = onLogin,
+                        onRegister = onRegister,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             } else {
                 val role = UserRole.fromKey(user.role)
@@ -393,6 +399,7 @@ fun AccountScreen(
 
 @Composable
 private fun AuthCard(
+    isLoading: Boolean,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier
@@ -403,6 +410,7 @@ private fun AuthCard(
     var password by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("Ouagadougou") }
     var role by remember { mutableStateOf(UserRole.INDIVIDUAL) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -412,17 +420,18 @@ private fun AuthCard(
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = isRegister, onClick = { isRegister = true }, label = { Text("Inscription") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = FasoOrange, selectedLabelColor = FasoWhite))
-                FilterChip(selected = !isRegister, onClick = { isRegister = false }, label = { Text("Connexion") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = FasoNavy, selectedLabelColor = FasoWhite))
+                FilterChip(selected = isRegister, onClick = { if (!isLoading) { isRegister = true; localError = null } }, label = { Text("Inscription") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = FasoOrange, selectedLabelColor = FasoWhite))
+                FilterChip(selected = !isRegister, onClick = { if (!isLoading) { isRegister = false; localError = null } }, label = { Text("Connexion") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = FasoNavy, selectedLabelColor = FasoWhite))
             }
 
             if (isRegister) {
-                OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Nom complet ou boutique") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(value = fullName, onValueChange = { fullName = it; localError = null }, enabled = !isLoading, label = { Text("Nom complet ou boutique") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
                 Text("Choisissez votre profil :", style = MaterialTheme.typography.labelLarge, color = FasoNavy)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(UserRole.registerChoices) { r ->
                         FilterChip(
                             selected = role == r,
+                            enabled = !isLoading,
                             onClick = { role = r },
                             label = { Text(r.shortBadge) },
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = FasoOrange, selectedLabelColor = FasoWhite),
@@ -433,24 +442,62 @@ private fun AuthCard(
                 Text("Quota gratuit : ${role.freeQuota} annonce(s)", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(FasoConstants.CITIES) { c ->
-                        FilterChip(selected = city == c, onClick = { city = c }, label = { Text(c) })
+                        FilterChip(selected = city == c, enabled = !isLoading, onClick = { city = c }, label = { Text(c) })
                     }
                 }
             }
 
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Téléphone (+226...)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Mot de passe (min 6 car.)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(value = phone, onValueChange = { phone = it; localError = null }, enabled = !isLoading, label = { Text("Téléphone (+226...)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            OutlinedTextField(value = password, onValueChange = { password = it; localError = null }, enabled = !isLoading, label = { Text("Mot de passe (min 6 car.)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+
+            localError?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = FasoRed)
+            }
+
+            if (isLoading) {
+                Text(
+                    "Connexion au serveur BABAKO… (réveil Render possible jusqu'à 60s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FasoSlate
+                )
+            }
 
             Button(
                 onClick = {
-                    if (isRegister) onRegister(fullName, phone, password, city, role.key)
-                    else onLogin(phone, password)
+                    val digitsCount = phone.count(Char::isDigit)
+                    if (isRegister) {
+                        when {
+                            fullName.trim().length < 2 -> localError = "Veuillez saisir votre nom complet ou boutique."
+                            digitsCount < 8 -> localError = "Saisissez un numéro de téléphone valide (+226...)."
+                            password.length < 6 -> localError = "Le mot de passe doit contenir au moins 6 caractères."
+                            else -> {
+                                localError = null
+                                onRegister(fullName, phone, password, city, role.key)
+                            }
+                        }
+                    } else {
+                        when {
+                            digitsCount < 8 -> localError = "Saisissez un numéro de téléphone valide."
+                            password.isEmpty() -> localError = "Veuillez saisir votre mot de passe."
+                            else -> {
+                                localError = null
+                                onLogin(phone, password)
+                            }
+                        }
+                    }
                 },
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("auth_submit_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(if (isRegister) "Créer mon compte" else "Se connecter", color = FasoWhite)
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = FasoWhite, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Veuillez patienter…", color = FasoWhite)
+                } else {
+                    Text(if (isRegister) "Créer mon compte" else "Se connecter", color = FasoWhite)
+                }
             }
         }
     }
@@ -509,16 +556,19 @@ private fun AddProductProdSheet(
             }
             OutlinedTextField(value = stock, onValueChange = { stock = it.filter(Char::isDigit) }, label = { Text("Stock disponible") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            val parsedUnit = unitPrice.toIntOrNull() ?: 0
+            val canPublish = title.trim().isNotEmpty() && parsedUnit > 0
             Button(
                 onClick = {
                     onSubmit(
                         title, category, description, selectedUri,
-                        unitPrice.toIntOrNull() ?: 0,
+                        parsedUnit,
                         if (isWholesaler) wholesalePrice.toIntOrNull() else null,
-                        if (isWholesaler) (moq.toIntOrNull() ?: 1) else 1,
-                        stock.toIntOrNull() ?: 0
+                        if (isWholesaler) (moq.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
+                        (stock.toIntOrNull() ?: 0).coerceAtLeast(0)
                     )
                 },
+                enabled = canPublish,
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = FasoOrange),
                 shape = RoundedCornerShape(12.dp)

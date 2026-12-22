@@ -444,12 +444,18 @@ private fun ProdProductCard(
                     }
                     Surface(
                         onClick = onAddToCart,
+                        enabled = product.stockQty > 0,
                         shape = RoundedCornerShape(12.dp),
                         color = FasoSurfaceAlt,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.AddShoppingCart, contentDescription = "Ajouter au panier", tint = FasoNavy, modifier = Modifier.size(20.dp))
+                            Icon(
+                                Icons.Rounded.AddShoppingCart,
+                                contentDescription = "Ajouter au panier",
+                                tint = if (product.stockQty > 0) FasoNavy else FasoSlate.copy(alpha = 0.4f),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                     Surface(

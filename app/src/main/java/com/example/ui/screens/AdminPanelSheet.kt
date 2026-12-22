@@ -87,8 +87,9 @@ fun AdminPanelSheet(
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Boosts : ${formatFcfaLong(stats.boostsFcfa)}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
-                                Text("Escrow : ${formatFcfaLong(stats.escrowHeldFcfa)}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                                Text("RFQ : ${formatFcfaLong(stats.rfqCreditsFcfa)}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
                             }
+                            Text("Escrow retenu : ${formatFcfaLong(stats.escrowHeldFcfa)}", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
                             Text("Utilisateurs : ${stats.totalUsers} • Pro actifs : ${stats.proUsers} • Litiges : ${stats.openDisputes}", style = MaterialTheme.typography.labelSmall, color = FasoNavy)
                         }
                     }

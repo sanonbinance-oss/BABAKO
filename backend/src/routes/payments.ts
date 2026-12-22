@@ -52,27 +52,55 @@ async function resolveIntentAmountAndTarget(
   userId: string,
   purpose: string,
   targetId?: string
-): Promise<{ amount: number; target: string | null } | { error: string; status: number }> {
+): Promise<
+  | { amount: number; target: string | null; existingReference?: string }
+  | { error: string; status: number }
+> {
   if (purpose === 'subscription_pro') {
     return { amount: PRO_PRICE_FCFA, target: null };
   }
   if (purpose === 'product_boost') {
     if (!targetId) return { error: 'Identifiant produit requis pour un boost.', status: 400 };
-    return { amount: BOOST_PRICE_FCFA, target: targetId };
+    try {
+      const prodRes = await pool.query(
+        `SELECT id FROM products WHERE id = $1 AND seller_id = $2`,
+        [targetId, userId]
+      );
+      if (prodRes.rows.length === 0) {
+        return { error: 'Produit introuvable ou non autorisé pour le boost.', status: 404 };
+      }
+      return { amount: BOOST_PRICE_FCFA, target: targetId };
+    } catch {
+      return { error: 'Identifiant produit invalide.', status: 400 };
+    }
   }
   if (purpose === 'rfq_credits') {
     return { amount: RFQ_PACK_PRICE_FCFA, target: null };
   }
   if (purpose === 'order') {
     if (!targetId) return { error: 'Identifiant commande requis.', status: 400 };
-    const orderRes = await pool.query(
-      `SELECT id, total_amount FROM orders WHERE id = $1 AND buyer_id = $2`,
-      [targetId, userId]
-    );
-    if (orderRes.rows.length === 0) {
-      return { error: 'Commande introuvable.', status: 404 };
+    try {
+      const orderRes = await pool.query(
+        `SELECT id, total_amount, payment_reference, escrow_status
+         FROM orders
+         WHERE id = $1 AND buyer_id = $2`,
+        [targetId, userId]
+      );
+      if (orderRes.rows.length === 0) {
+        return { error: 'Commande introuvable.', status: 404 };
+      }
+      const order = orderRes.rows[0];
+      if (order.escrow_status !== 'pending_payment') {
+        return { error: 'Cette commande n’est plus en attente de paiement.', status: 409 };
+      }
+      return {
+        amount: Number(order.total_amount),
+        target: targetId,
+        existingReference: String(order.payment_reference),
+      };
+    } catch {
+      return { error: 'Identifiant commande invalide.', status: 400 };
     }
-    return { amount: Number(orderRes.rows[0].total_amount), target: targetId };
   }
   return { error: 'Motif de paiement invalide.', status: 400 };
 }
@@ -86,13 +114,16 @@ async function handleCinetPayInit(req: AuthRequest, res: Response): Promise<void
     return;
   }
 
-  const reference = `BBK-${String(purpose).slice(0, 3).toUpperCase()}-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+  const reference =
+    resolved.existingReference ||
+    `BBK-${String(purpose).slice(0, 3).toUpperCase()}-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
   const cfg = getCinetPayConfig();
 
   try {
     await pool.query(
       `INSERT INTO payment_intents (reference, user_id, purpose, target_id, amount_fcfa, status)
-       VALUES ($1, $2, $3, $4, $5, 'pending')`,
+       VALUES ($1, $2, $3, $4, $5, 'pending')
+       ON CONFLICT (reference) DO NOTHING`,
       [reference, req.user!.userId, purpose, resolved.target, resolved.amount]
     );
 
@@ -164,6 +195,7 @@ async function finalizePayment(
   paymentReference: string,
   providerTxId: string,
   succeeded: boolean,
+  verifiedAmount: number | null,
   res: Response
 ): Promise<void> {
   if (!succeeded) {
@@ -191,6 +223,11 @@ async function finalizePayment(
     if (intent.status === 'paid') {
       await client.query('COMMIT');
       res.json({ received: true, idempotent: true });
+      return;
+    }
+    if (verifiedAmount !== null && Math.round(verifiedAmount) !== Number(intent.amount_fcfa)) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Montant CinetPay différent du montant attendu.' });
       return;
     }
 
@@ -266,13 +303,14 @@ paymentsRouter.post('/cinetpay/webhook', async (req: Request, res: Response) => 
     return;
   }
 
-  const rawBody = JSON.stringify(req.body || {});
+  const rawBody =
+    (req as unknown as { rawBody?: string }).rawBody ?? JSON.stringify(req.body || {});
   if (!verifyCinetPayToken(req, rawBody)) {
     res.status(401).json({ error: 'Signature webhook CinetPay invalide.' });
     return;
   }
 
-  const txId = String(req.body.cpm_trans_id || req.body.payment_reference || '').trim();
+  const txId = String(req.body?.cpm_trans_id || req.body?.payment_reference || '').trim();
   if (!txId) {
     res.status(400).json({ error: 'cpm_trans_id requis.' });
     return;
@@ -291,10 +329,22 @@ paymentsRouter.post('/cinetpay/webhook', async (req: Request, res: Response) => 
     });
     const checkJson = (await checkRes.json()) as {
       code?: string;
-      data?: { status?: string; operator_id?: string };
+      data?: { status?: string; operator_id?: string; amount?: string | number };
     };
     const isAccepted = checkJson.code === '00' && checkJson.data?.status === 'ACCEPTED';
-    await finalizePayment(txId, String(checkJson.data?.operator_id || txId), isAccepted, res);
+    const parsedAmount =
+      checkJson.data?.amount !== undefined && checkJson.data?.amount !== null
+        ? Number(checkJson.data.amount)
+        : null;
+    const verifiedAmount =
+      parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : null;
+    await finalizePayment(
+      txId,
+      String(checkJson.data?.operator_id || txId),
+      isAccepted,
+      verifiedAmount,
+      res
+    );
   } catch (err) {
     console.error('CinetPay check error:', err);
     res.status(502).json({ error: 'Impossible de vérifier la transaction auprès de CinetPay.' });

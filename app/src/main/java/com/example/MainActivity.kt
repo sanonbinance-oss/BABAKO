@@ -40,12 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.UserRole
+import com.example.data.openExternalUrl
 import com.example.ui.AppTab
 import com.example.ui.FasoGrosViewModel
 import com.example.ui.UiEvent
@@ -99,6 +101,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val showCart by vm.showCartSheet.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.CATALOG) }
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var lastSnackIsError by remember { mutableStateOf(false) }
 
@@ -113,6 +116,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     snackbarHostState.showSnackbar(event.text)
                 }
                 is UiEvent.NavigateToTab -> currentTab = event.tab
+                is UiEvent.OpenUrl -> openExternalUrl(context, event.url)
             }
         }
     }
@@ -195,6 +199,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                 )
                 AppTab.ORDERS -> OrdersScreen(
                     uiState = uiState,
+                    onPayOrder = { orderId -> vm.initiatePayment("order", orderId) },
                     onShipOrder = vm::shipOrder,
                     onConfirmDeliveryPin = vm::confirmDelivery,
                     onReportDispute = vm::reportDispute

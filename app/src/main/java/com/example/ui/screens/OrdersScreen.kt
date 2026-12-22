@@ -84,6 +84,7 @@ import com.example.ui.theme.FasoWhite
 @Composable
 fun OrdersScreen(
     uiState: FasoUiState,
+    onPayOrder: (orderId: String) -> Unit,
     onShipOrder: (orderId: String, company: String, receiptUrl: String?) -> Unit,
     onConfirmDeliveryPin: (orderId: String, pin: String) -> Unit,
     onReportDispute: (orderId: String) -> Unit,
@@ -149,6 +150,7 @@ fun OrdersScreen(
                     ProdOrderCard(
                         order = order,
                         isSeller = order.sellerId == activeUser.id,
+                        onPayOrder = { onPayOrder(order.id) },
                         onShipOrder = { comp, receipt -> onShipOrder(order.id, comp, receipt) },
                         onConfirmPin = { pin -> onConfirmDeliveryPin(order.id, pin) },
                         onDispute = { onReportDispute(order.id) },
@@ -164,6 +166,7 @@ fun OrdersScreen(
 private fun ProdOrderCard(
     order: OrderEntity,
     isSeller: Boolean,
+    onPayOrder: () -> Unit,
     onShipOrder: (String, String?) -> Unit,
     onConfirmPin: (String) -> Unit,
     onDispute: () -> Unit,
@@ -219,6 +222,16 @@ private fun ProdOrderCard(
                 )
             }
 
+            if (!isSeller && order.escrowStatus == "pending_payment") {
+                CompactPrimaryButton(
+                    text = "Payer via CinetPay (${formatFcfa(order.totalAmount)})",
+                    onClick = onPayOrder,
+                    containerColor = FasoOrange,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "pay_order_${order.id}"
+                )
+            }
+
             if (!isSeller && order.escrowStatus in listOf("held_in_escrow", "shipped")) {
                 Surface(color = FasoOrangeSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -268,6 +281,7 @@ private fun ProdOrderCard(
                     )
                     Button(
                         onClick = { onConfirmPin(pinInput) },
+                        enabled = pinInput.length == 4,
                         modifier = Modifier.height(54.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = FasoGreen),
                         shape = RoundedCornerShape(12.dp)

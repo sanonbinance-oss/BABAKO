@@ -60,12 +60,14 @@ data class FasoUiState(
     val apiBaseUrl: String = FasoConstants.DEFAULT_API_URL,
     val isBackendConnected: Boolean = false,
     val isSyncing: Boolean = false,
+    val isAuthLoading: Boolean = false,
     val lastSyncError: String? = null
 )
 
 sealed interface UiEvent {
     data class ShowMessage(val text: String, val isError: Boolean = false) : UiEvent
     data class NavigateToTab(val tab: AppTab) : UiEvent
+    data class OpenUrl(val url: String) : UiEvent
 }
 
 private data class CatalogFilter(
@@ -85,6 +87,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _searchQuery = MutableStateFlow("")
     private val _isConnected = MutableStateFlow(false)
     private val _isSyncing = MutableStateFlow(false)
+    private val _isAuthLoading = MutableStateFlow(false)
     private val _lastError = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
@@ -132,9 +135,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<FasoUiState> = combine(
         coreData,
         metaData,
+        _isAuthLoading,
         _lastError,
         filters
-    ) { core, meta, err, filter ->
+    ) { core, meta, authLoading, err, filter ->
         val q = filter.query.trim().lowercase()
         val filtered = core.products.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
@@ -162,6 +166,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             apiBaseUrl = meta.apiUrl,
             isBackendConnected = meta.connected,
             isSyncing = meta.syncing,
+            isAuthLoading = authLoading,
             lastSyncError = err
         )
     }.stateIn(
@@ -225,26 +230,34 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun register(fullName: String, phone: String, password: String, city: String, role: String) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
+            _isAuthLoading.value = true
             when (val res = repository.register(fullName, phone, password, city, role)) {
                 is AppResult.Success -> {
                     _isConnected.value = true
+                    _lastError.value = null
                     emit(res.message ?: "Compte créé !")
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
+            _isAuthLoading.value = false
         }
     }
 
     fun login(phone: String, password: String) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
+            _isAuthLoading.value = true
             when (val res = repository.login(phone, password)) {
                 is AppResult.Success -> {
                     _isConnected.value = true
+                    _lastError.value = null
                     emit(res.message ?: "Connecté !")
                 }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
+            _isAuthLoading.value = false
         }
     }
 
@@ -371,7 +384,13 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         if (!requireSignedIn()) return
         viewModelScope.launch {
             when (val res = repository.initiatePayment(purpose, targetId)) {
-                is AppResult.Success -> emit(res.message ?: "Paiement CinetPay prêt : ${res.data.paymentReference} (${res.data.amountFcfa} FCFA)")
+                is AppResult.Success -> {
+                    val payUrl = res.data.paymentUrl
+                    emit(res.message ?: "Paiement CinetPay prêt : ${res.data.paymentReference} (${res.data.amountFcfa} FCFA)")
+                    if (res.data.configured && !payUrl.isNullOrBlank()) {
+                        _events.tryEmit(UiEvent.OpenUrl(payUrl))
+                    }
+                }
                 is AppResult.Error -> emit(res.message, isError = true)
             }
         }

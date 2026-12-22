@@ -74,7 +74,23 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '2mb' }));
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  })
+);
+app.use(
+  express.urlencoded({
+    extended: true,
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  })
+);
 
 // Dossier d'uploads statique confiné et sécurisé
 const UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
@@ -246,7 +262,9 @@ app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) =>
       res.status(404).json({ error: 'Compte introuvable.' });
       return;
     }
-    res.json(publicUser(result.rows[0]));
+    const row = result.rows[0];
+    const effectiveRole: UserRole = isFounderPhone(row.phone) ? 'super_admin' : row.role;
+    res.json(publicUser({ ...row, role: effectiveRole }));
   } catch (err) {
     console.error('GET /users/me error:', err);
     res.status(500).json({ error: 'Erreur chargement du profil.' });
@@ -373,9 +391,10 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
       }
     }
 
-    const safeWholesale = user.role === 'wholesaler' ? Number(wholesale_price || unit_price) : null;
-    const safeMoq = user.role === 'wholesaler' ? Math.max(1, Number(moq || 1)) : 1;
-    const safeStock = Math.max(0, Number(stock_qty));
+    const canSetWholesale = user.role === 'wholesaler' || user.role === 'super_admin';
+    const safeWholesale = canSetWholesale && wholesale_price ? Number(wholesale_price) : null;
+    const safeMoq = canSetWholesale ? Math.max(1, Math.floor(Number(moq || 1))) : 1;
+    const safeStock = Math.max(0, Math.floor(Number(stock_qty)));
 
     const inserted = await pool.query(
       `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, unit_price, wholesale_price, moq, stock_qty, is_active)
@@ -435,6 +454,10 @@ app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res: Respon
 // PANIER MULTI-ARTICLES
 // ====================================================================
 app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
+  const canSeeWholesale =
+    req.user!.role === 'merchant' ||
+    req.user!.role === 'wholesaler' ||
+    req.user!.role === 'super_admin';
   try {
     const result = await pool.query(
       `SELECT c.id, c.product_id, c.quantity, p.title, p.image_url, p.unit_price, p.wholesale_price,
@@ -446,7 +469,12 @@ app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
        ORDER BY c.created_at DESC`,
       [req.user!.userId]
     );
-    res.json(result.rows);
+    const items = result.rows.map((row) => ({
+      ...row,
+      wholesale_price: canSeeWholesale ? row.wholesale_price : null,
+      moq: canSeeWholesale ? row.moq : 1,
+    }));
+    res.json(items);
   } catch (err) {
     console.error('GET /api/cart error:', err);
     res.status(500).json({ error: 'Impossible de charger le panier.' });
@@ -455,7 +483,11 @@ app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
 
 app.post('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
   const { product_id, quantity } = req.body;
-  const qty = Math.max(1, Number(quantity || 1));
+  const qty = Math.floor(Number(quantity || 1));
+  if (!product_id || !Number.isInteger(qty) || qty < 1) {
+    res.status(400).json({ error: 'Produit et quantité valide requis.' });
+    return;
+  }
   try {
     const result = await pool.query(
       `INSERT INTO cart_items (user_id, product_id, quantity)
@@ -466,7 +498,12 @@ app.post('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
       [req.user!.userId, product_id, qty]
     );
     res.status(201).json(result.rows[0]);
-  } catch (err) {
+  } catch (err: unknown) {
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '22P02' || pgErr.code === '23503') {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
     console.error('POST /api/cart error:', err);
     res.status(500).json({ error: 'Erreur ajout panier.' });
   }
@@ -579,9 +616,9 @@ app.get('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
 
 app.post('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
   const { product_id, quantity, group_order_id } = req.body;
-  const qty = Math.max(1, Number(quantity || 0));
-  if (!product_id || !Number.isFinite(qty)) {
-    res.status(400).json({ error: 'Produit et quantité requis.' });
+  const qty = Math.floor(Number(quantity || 0));
+  if (!product_id || !Number.isInteger(qty) || qty < 1) {
+    res.status(400).json({ error: 'Produit et quantité entière positive requis.' });
     return;
   }
 
@@ -896,5 +933,15 @@ app.post('/api/rfq/offers/:id/unlock', requireAuth, async (req: AuthRequest, res
 });
 
 app.listen(PORT, () => {
+  const cinetPayReady = Boolean(
+    process.env.CINETPAY_API_KEY &&
+      process.env.CINETPAY_SITE_ID &&
+      process.env.CINETPAY_SECRET_KEY
+  );
   console.log(`BABAKO Production API active sur le port ${PORT}`);
+  if (!cinetPayReady) {
+    console.warn(
+      'CinetPay non configuré (CINETPAY_API_KEY / CINETPAY_SITE_ID / CINETPAY_SECRET_KEY manquantes) — le serveur fonctionne normalement en mode attente paiement.'
+    );
+  }
 });
