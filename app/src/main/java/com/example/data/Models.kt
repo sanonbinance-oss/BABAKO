@@ -63,9 +63,9 @@ object FasoConstants {
     const val COMMISSION_RATE = 0.03
 
     const val PRIVACY_POLICY_TEXT =
-        "Politique de Confidentialité — FasoGros\n\n" +
+        "Politique de Confidentialité — BABAKO\n\n" +
             "1. Données collectées : nom complet, numéro de téléphone, ville, rôle commercial, annonces, commandes Escrow et historique de portefeuille.\n\n" +
-            "2. Finalité : mise en relation directe acheteurs/vendeurs, sécurisation des paiements Mobile Money (Kkiapay / Ligdicash) en Escrow, et suivi des livraisons au Burkina Faso.\n\n" +
+            "2. Finalité : mise en relation directe acheteurs/vendeurs, sécurisation des paiements Mobile Money (CinetPay : Orange Money & Moov Money) en Escrow, et suivi des livraisons au Burkina Faso.\n\n" +
             "3. Sécurité : mots de passe chiffrés (bcrypt), communications HTTPS chiffrées, accès aux images via le sélecteur Android sans permission de stockage étendue.\n\n" +
             "4. Vos droits : vous pouvez supprimer définitivement votre compte et vos données personnelles à tout moment depuis l'onglet Compte (« Supprimer définitivement mon compte »), sous réserve qu'aucune commande Escrow active ne soit en cours."
 }

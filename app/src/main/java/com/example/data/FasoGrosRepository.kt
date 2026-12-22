@@ -382,8 +382,13 @@ class FasoGrosRepository(
     suspend fun initiatePayment(purpose: String, targetId: String? = null): AppResult<InitiatePaymentResponseDto> =
         withContext(Dispatchers.IO) {
             try {
-                val res = api.initiatePayment(InitiatePaymentRequestDto(purpose, targetId))
-                AppResult.Success(res, "Référence de paiement générée : ${res.paymentReference}")
+                val res = api.initCinetPayPayment(InitiatePaymentRequestDto(purpose, targetId))
+                val msg = if (res.configured && !res.paymentUrl.isNullOrBlank()) {
+                    "Paiement CinetPay initialisé : ${res.paymentReference}"
+                } else {
+                    "Intention créée (${res.paymentReference}). CinetPay en attente des clés API."
+                }
+                AppResult.Success(res, msg)
             } catch (e: Exception) {
                 AppResult.Error(parseError(e))
             }

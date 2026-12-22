@@ -127,7 +127,7 @@ adminRouter.post('/resolve-dispute/:orderId', async (req: AuthRequest, res: Resp
       await client.query(
         `INSERT INTO wallet_ledger (order_id, payment_reference, entry_type, direction, amount_fcfa, note)
          VALUES ($1, $2, 'platform_commission', 'credit', $3, $4)`,
-        [order.id, order.payment_reference, order.commission_amount, 'Commission FasoGros (litige clôturé)']
+        [order.id, order.payment_reference, order.commission_amount, 'Commission BABAKO (litige clôturé)']
       );
     }
 

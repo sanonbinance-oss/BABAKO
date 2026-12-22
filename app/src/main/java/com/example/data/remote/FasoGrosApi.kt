@@ -158,7 +158,7 @@ data class CreateOrderRequestDto(
 data class CreateOrderResponseDto(
     val order: OrderDto,
     @Json(name = "payment_reference") val paymentReference: String,
-    @Json(name = "kkiapay_public_key") val kkiapayPublicKey: String = ""
+    @Json(name = "cinetpay_configured") val cinetpayConfigured: Boolean = false
 )
 
 data class ShipOrderRequestDto(
@@ -179,6 +179,9 @@ data class InitiatePaymentResponseDto(
     @Json(name = "payment_reference") val paymentReference: String,
     @Json(name = "amount_fcfa") val amountFcfa: Int,
     @Json(name = "public_key") val publicKey: String = "",
+    @Json(name = "payment_url") val paymentUrl: String? = null,
+    val provider: String = "cinetpay",
+    val configured: Boolean = false,
     val purpose: String
 )
 
@@ -325,6 +328,9 @@ interface FasoGrosApiService {
     @POST("payments/initiate")
     suspend fun initiatePayment(@Body body: InitiatePaymentRequestDto): InitiatePaymentResponseDto
 
+    @POST("payments/cinetpay/init")
+    suspend fun initCinetPayPayment(@Body body: InitiatePaymentRequestDto): InitiatePaymentResponseDto
+
     @GET("rfq")
     suspend fun getRfqs(): List<RfqRequestDto>
 
@@ -376,8 +382,10 @@ object ApiClientFactory {
 
         val clientBuilder = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
 
         if (BuildConfig.DEBUG) {
             val logging = HttpLoggingInterceptor().apply {

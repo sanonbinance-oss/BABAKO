@@ -1,5 +1,5 @@
 -- ====================================================================
--- FasoGros — Schéma PostgreSQL PRODUCTION (ZÉRO donnée fictive)
+-- BABAKO — Schéma PostgreSQL PRODUCTION (ZÉRO donnée fictive)
 -- Compatible PostgreSQL 14+ (Render, Railway, Koyeb, Supabase, Windows)
 -- ====================================================================
 
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS rfq_offers (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 7. Intentions de Paiement (Kkiapay / Ligdicash) — idempotence webhook
+-- 7. Intentions de Paiement (CinetPay — Orange Money & Moov Money) — idempotence webhook
 CREATE TABLE IF NOT EXISTS payment_intents (
     reference VARCHAR(100) PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

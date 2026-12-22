@@ -10,76 +10,166 @@ const BOOST_PRICE_FCFA = 1500;
 const RFQ_PACK_PRICE_FCFA = 2500;
 const RFQ_PACK_CREDITS = 5;
 
-function verifyWebhookSecret(req: Request): boolean {
-  const configured = process.env.KKIAPAY_SECRET || '';
-  if (!configured) {
-    return false;
-  }
-  const provided = String(
-    req.headers['x-kkiapay-secret'] || req.headers['x-webhook-secret'] || ''
-  );
-  if (!provided || provided.length !== configured.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(configured));
+function getCinetPayConfig() {
+  const apiKey = (process.env.CINETPAY_API_KEY || '').trim();
+  const siteId = (process.env.CINETPAY_SITE_ID || '').trim();
+  const secretKey = (process.env.CINETPAY_SECRET_KEY || '').trim();
+  return {
+    apiKey,
+    siteId,
+    secretKey,
+    isConfigured: Boolean(apiKey && siteId && secretKey),
+  };
 }
 
-// Initier une intention de paiement réelle (Pro / Boost / Crédits RFQ)
-paymentsRouter.post('/initiate', requireAuth, async (req: AuthRequest, res: Response) => {
-  const { purpose, target_id } = req.body;
-  let amount = 0;
+function verifyCinetPayToken(req: Request, rawPayload: string): boolean {
+  const { secretKey } = getCinetPayConfig();
+  if (!secretKey) return false;
 
-  if (purpose === 'subscription_pro') {
-    amount = PRO_PRICE_FCFA;
-  } else if (purpose === 'product_boost') {
-    if (!target_id) {
-      res.status(400).json({ error: 'Identifiant produit requis pour un boost.' });
-      return;
+  const provided = String(
+    req.headers['x-token'] || req.headers['x-cinetpay-signature'] || ''
+  ).trim();
+  if (!provided) return false;
+
+  // Vérification HMAC-SHA256 standard CinetPay (x-token) ou secret direct timing-safe
+  const computedHmac = crypto
+    .createHmac('sha256', secretKey)
+    .update(rawPayload)
+    .digest('hex');
+
+  if (provided.length === computedHmac.length) {
+    if (crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(computedHmac))) {
+      return true;
     }
-    amount = BOOST_PRICE_FCFA;
-  } else if (purpose === 'rfq_credits') {
-    amount = RFQ_PACK_PRICE_FCFA;
-  } else {
-    res.status(400).json({ error: 'Motif de paiement invalide.' });
+  }
+  if (provided.length === secretKey.length) {
+    return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secretKey));
+  }
+  return false;
+}
+
+async function resolveIntentAmountAndTarget(
+  userId: string,
+  purpose: string,
+  targetId?: string
+): Promise<{ amount: number; target: string | null } | { error: string; status: number }> {
+  if (purpose === 'subscription_pro') {
+    return { amount: PRO_PRICE_FCFA, target: null };
+  }
+  if (purpose === 'product_boost') {
+    if (!targetId) return { error: 'Identifiant produit requis pour un boost.', status: 400 };
+    return { amount: BOOST_PRICE_FCFA, target: targetId };
+  }
+  if (purpose === 'rfq_credits') {
+    return { amount: RFQ_PACK_PRICE_FCFA, target: null };
+  }
+  if (purpose === 'order') {
+    if (!targetId) return { error: 'Identifiant commande requis.', status: 400 };
+    const orderRes = await pool.query(
+      `SELECT id, total_amount FROM orders WHERE id = $1 AND buyer_id = $2`,
+      [targetId, userId]
+    );
+    if (orderRes.rows.length === 0) {
+      return { error: 'Commande introuvable.', status: 404 };
+    }
+    return { amount: Number(orderRes.rows[0].total_amount), target: targetId };
+  }
+  return { error: 'Motif de paiement invalide.', status: 400 };
+}
+
+// Endpoint unifié d'initialisation CinetPay (Orange Money & Moov Money Burkina Faso)
+async function handleCinetPayInit(req: AuthRequest, res: Response): Promise<void> {
+  const { purpose, target_id } = req.body;
+  const resolved = await resolveIntentAmountAndTarget(req.user!.userId, String(purpose || ''), target_id);
+  if ('error' in resolved) {
+    res.status(resolved.status).json({ error: resolved.error });
     return;
   }
 
-  const reference = `FG-${purpose.slice(0, 3).toUpperCase()}-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+  const reference = `BBK-${String(purpose).slice(0, 3).toUpperCase()}-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+  const cfg = getCinetPayConfig();
+
   try {
     await pool.query(
       `INSERT INTO payment_intents (reference, user_id, purpose, target_id, amount_fcfa, status)
        VALUES ($1, $2, $3, $4, $5, 'pending')`,
-      [reference, req.user!.userId, purpose, target_id || null, amount]
+      [reference, req.user!.userId, purpose, resolved.target, resolved.amount]
     );
+
+    // Mode dégradé propre si les clés CinetPay ne sont pas encore configurées sur Render
+    if (!cfg.isConfigured) {
+      res.status(201).json({
+        provider: 'cinetpay',
+        configured: false,
+        payment_reference: reference,
+        amount_fcfa: resolved.amount,
+        purpose,
+        message: 'Intention enregistrée. Renseignez CINETPAY_API_KEY, CINETPAY_SITE_ID et CINETPAY_SECRET_KEY pour activer le lien de paiement Mobile Money.',
+      });
+      return;
+    }
+
+    const baseUrl = (process.env.PUBLIC_BASE_URL || 'https://babako.onrender.com').replace(/\/$/, '');
+    const cinetPayResponse = await fetch('https://api-checkout.cinetpay.com/v2/payment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        apikey: cfg.apiKey,
+        site_id: cfg.siteId,
+        transaction_id: reference,
+        amount: resolved.amount,
+        currency: 'XOF',
+        description: `BABAKO - ${purpose}`,
+        channels: 'MOBILE_MONEY',
+        notify_url: `${baseUrl}/api/payments/cinetpay/webhook`,
+        return_url: `${baseUrl}/api/health`,
+        lang: 'FR',
+        metadata: JSON.stringify({ purpose, user_id: req.user!.userId, target_id: resolved.target }),
+      }),
+    });
+
+    const data = (await cinetPayResponse.json()) as {
+      code?: string;
+      message?: string;
+      data?: { payment_url?: string; payment_token?: string };
+    };
+
+    if (!cinetPayResponse.ok || data.code !== '201' || !data.data?.payment_url) {
+      res.status(502).json({
+        error: data.message || 'Impossible de créer le lien de paiement CinetPay.',
+        payment_reference: reference,
+      });
+      return;
+    }
+
     res.status(201).json({
+      provider: 'cinetpay',
+      configured: true,
       payment_reference: reference,
-      amount_fcfa: amount,
-      public_key: process.env.KKIAPAY_PUBLIC_KEY || '',
+      amount_fcfa: resolved.amount,
+      payment_url: data.data.payment_url,
       purpose,
     });
   } catch (err) {
-    console.error('Payment initiate error:', err);
-    res.status(500).json({ error: 'Impossible d’initier le paiement.' });
+    console.error('CinetPay init error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’initialisation du paiement CinetPay.' });
   }
-});
+}
 
-// Webhook sécurisé Kkiapay / Ligdicash (idempotent + ACID)
-paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
-  if (!verifyWebhookSecret(req)) {
-    res.status(401).json({ error: 'Signature webhook invalide ou KKIAPAY_SECRET non configuré.' });
-    return;
-  }
+paymentsRouter.post('/cinetpay/init', requireAuth, handleCinetPayInit);
+paymentsRouter.post('/initiate', requireAuth, handleCinetPayInit);
 
-  const { payment_reference, transaction_id, status } = req.body;
-  if (!payment_reference || typeof payment_reference !== 'string') {
-    res.status(400).json({ error: 'payment_reference requis.' });
-    return;
-  }
-
-  if (status !== 'SUCCESS' && status !== 'paid' && status !== 'completed') {
+// Traitement idempotent et transactionnel (ACID) du webhook CinetPay
+async function finalizePayment(
+  paymentReference: string,
+  providerTxId: string,
+  succeeded: boolean,
+  res: Response
+): Promise<void> {
+  if (!succeeded) {
     await pool.query(
       `UPDATE payment_intents SET status = 'failed', provider_tx_id = $2 WHERE reference = $1 AND status = 'pending'`,
-      [payment_reference, String(transaction_id || '')]
+      [paymentReference, providerTxId]
     );
     res.json({ received: true, updated: 'failed' });
     return;
@@ -90,7 +180,7 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
     await client.query('BEGIN');
     const intentRes = await client.query(
       `SELECT * FROM payment_intents WHERE reference = $1 FOR UPDATE`,
-      [payment_reference]
+      [paymentReference]
     );
     if (intentRes.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -106,18 +196,18 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
 
     await client.query(
       `UPDATE payment_intents SET status = 'paid', provider_tx_id = $2, paid_at = CURRENT_TIMESTAMP WHERE reference = $1`,
-      [payment_reference, String(transaction_id || '')]
+      [paymentReference, providerTxId]
     );
 
     if (intent.purpose === 'order') {
       await client.query(
         `UPDATE orders SET escrow_status = 'held_in_escrow' WHERE payment_reference = $1 AND escrow_status = 'pending_payment'`,
-        [payment_reference]
+        [paymentReference]
       );
       await client.query(
         `INSERT INTO wallet_ledger (user_id, order_id, payment_reference, entry_type, direction, amount_fcfa, note)
-         VALUES ($1, $2, $3, 'escrow_deposit', 'credit', $4, 'Dépôt Escrow confirmé par webhook Mobile Money')`,
-        [intent.user_id, intent.target_id, payment_reference, intent.amount_fcfa]
+         VALUES ($1, $2, $3, 'escrow_deposit', 'credit', $4, 'Dépôt Escrow confirmé par CinetPay')`,
+        [intent.user_id, intent.target_id, paymentReference, intent.amount_fcfa]
       );
     } else if (intent.purpose === 'subscription_pro') {
       await client.query(
@@ -130,8 +220,8 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
       );
       await client.query(
         `INSERT INTO wallet_ledger (user_id, payment_reference, entry_type, direction, amount_fcfa, note)
-         VALUES ($1, $2, 'subscription_pro', 'credit', $3, 'Abonnement Pro 30 jours activé')`,
-        [intent.user_id, payment_reference, intent.amount_fcfa]
+         VALUES ($1, $2, 'subscription_pro', 'credit', $3, 'Abonnement Pro 30 jours activé via CinetPay')`,
+        [intent.user_id, paymentReference, intent.amount_fcfa]
       );
     } else if (intent.purpose === 'product_boost') {
       await client.query(
@@ -143,8 +233,8 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
       );
       await client.query(
         `INSERT INTO wallet_ledger (user_id, payment_reference, entry_type, direction, amount_fcfa, note)
-         VALUES ($1, $2, 'product_boost', 'credit', $3, 'Boost arrivage 48h activé')`,
-        [intent.user_id, payment_reference, intent.amount_fcfa]
+         VALUES ($1, $2, 'product_boost', 'credit', $3, 'Boost arrivage 48h activé via CinetPay')`,
+        [intent.user_id, paymentReference, intent.amount_fcfa]
       );
     } else if (intent.purpose === 'rfq_credits') {
       await client.query(
@@ -153,8 +243,8 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
       );
       await client.query(
         `INSERT INTO wallet_ledger (user_id, payment_reference, entry_type, direction, amount_fcfa, note)
-         VALUES ($1, $2, 'rfq_credit_purchase', 'credit', $3, 'Pack de 5 crédits RFQ')`,
-        [intent.user_id, payment_reference, intent.amount_fcfa]
+         VALUES ($1, $2, 'rfq_credit_purchase', 'credit', $3, 'Pack de 5 crédits RFQ via CinetPay')`,
+        [intent.user_id, paymentReference, intent.amount_fcfa]
       );
     }
 
@@ -162,9 +252,51 @@ paymentsRouter.post('/webhook', async (req: Request, res: Response) => {
     res.json({ received: true, status: 'paid', purpose: intent.purpose });
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error('Webhook processing error:', err);
-    res.status(500).json({ error: 'Erreur transactionnelle webhook.' });
+    console.error('CinetPay webhook error:', err);
+    res.status(500).json({ error: 'Erreur transactionnelle webhook CinetPay.' });
   } finally {
     client.release();
+  }
+}
+
+paymentsRouter.post('/cinetpay/webhook', async (req: Request, res: Response) => {
+  const cfg = getCinetPayConfig();
+  if (!cfg.isConfigured) {
+    res.status(503).json({ error: 'CinetPay non configuré (variables CINETPAY_* manquantes).' });
+    return;
+  }
+
+  const rawBody = JSON.stringify(req.body || {});
+  if (!verifyCinetPayToken(req, rawBody)) {
+    res.status(401).json({ error: 'Signature webhook CinetPay invalide.' });
+    return;
+  }
+
+  const txId = String(req.body.cpm_trans_id || req.body.payment_reference || '').trim();
+  if (!txId) {
+    res.status(400).json({ error: 'cpm_trans_id requis.' });
+    return;
+  }
+
+  // Vérification serveur-à-serveur auprès de CinetPay check API
+  try {
+    const checkRes = await fetch('https://api-checkout.cinetpay.com/v2/payment/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        apikey: cfg.apiKey,
+        site_id: cfg.siteId,
+        transaction_id: txId,
+      }),
+    });
+    const checkJson = (await checkRes.json()) as {
+      code?: string;
+      data?: { status?: string; operator_id?: string };
+    };
+    const isAccepted = checkJson.code === '00' && checkJson.data?.status === 'ACCEPTED';
+    await finalizePayment(txId, String(checkJson.data?.operator_id || txId), isAccepted, res);
+  } catch (err) {
+    console.error('CinetPay check error:', err);
+    res.status(502).json({ error: 'Impossible de vérifier la transaction auprès de CinetPay.' });
   }
 });

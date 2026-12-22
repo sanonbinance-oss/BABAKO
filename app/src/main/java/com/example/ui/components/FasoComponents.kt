@@ -224,7 +224,7 @@ fun EscrowOrderSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Commander (Escrow Kkiapay)", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
+            Text("Commander (Escrow CinetPay)", style = MaterialTheme.typography.headlineSmall, color = FasoNavy)
             Text(product.title, style = MaterialTheme.typography.bodyMedium, color = FasoSlate, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             Row(

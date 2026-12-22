@@ -229,7 +229,7 @@ fun RfqScreen(
                                             }
                                             if (offer.isUnlocked) {
                                                 CompactPrimaryButton("WhatsApp", {
-                                                    openWhatsAppChat(context, rfq.buyerPhone, "Bonjour ${rfq.buyerName}, suite à votre RFQ FasoGros : ${rfq.title}")
+                                                    openWhatsAppChat(context, rfq.buyerPhone, "Bonjour ${rfq.buyerName}, suite à votre RFQ BABAKO : ${rfq.title}")
                                                 }, containerColor = FasoGreen)
                                             } else if (isWholesaler && offer.wholesalerId == uiState.currentUser?.id) {
                                                 CompactPrimaryButton("Débloquer", { onUnlockOffer(offer.id) }, containerColor = FasoNavy)

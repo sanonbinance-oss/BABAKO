@@ -124,11 +124,11 @@ fun CatalogScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(shape = RoundedCornerShape(10.dp), color = FasoOrange, modifier = Modifier.size(36.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Storefront, contentDescription = "FasoGros", tint = FasoWhite, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.Storefront, contentDescription = "BABAKO", tint = FasoWhite, modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Column {
-                                    Text("FasoGros", style = MaterialTheme.typography.headlineSmall, color = FasoWhite)
+                                    Text("BABAKO", style = MaterialTheme.typography.headlineSmall, color = FasoWhite)
                                     ConnectionStatusPill(isConnected = uiState.isBackendConnected)
                                 }
                             }
@@ -307,7 +307,7 @@ fun CatalogScreen(
                             openWhatsAppChat(
                                 context,
                                 product.sellerPhone,
-                                "Bonjour ${product.sellerName}, je suis intéressé par votre annonce FasoGros : ${product.title} (${formatFcfa(product.unitPrice)})."
+                                "Bonjour ${product.sellerName}, je suis intéressé par votre annonce BABAKO : ${product.title} (${formatFcfa(product.unitPrice)})."
                             )
                         },
                         modifier = Modifier.padding(horizontal = 16.dp)

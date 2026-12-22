@@ -371,7 +371,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         if (!requireSignedIn()) return
         viewModelScope.launch {
             when (val res = repository.initiatePayment(purpose, targetId)) {
-                is AppResult.Success -> emit("Paiement Kkiapay prêt : ${res.data.paymentReference} (${res.data.amountFcfa} FCFA)")
+                is AppResult.Success -> emit(res.message ?: "Paiement CinetPay prêt : ${res.data.paymentReference} (${res.data.amountFcfa} FCFA)")
                 is AppResult.Error -> emit(res.message, isError = true)
             }
         }

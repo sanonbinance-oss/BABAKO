@@ -160,7 +160,7 @@ fun GroupOrdersScreen(
                                     onClick = {
                                         shareTextMessage(
                                             context,
-                                            "🔥 Achat Groupé FasoGros (${group.sellerCity}) : ${group.productTitle} à ${formatFcfa(group.wholesalePrice)} ! (${group.currentQty}/${group.targetQty} unités réservées)"
+                                            "🔥 Achat Groupé BABAKO (${group.sellerCity}) : ${group.productTitle} à ${formatFcfa(group.wholesalePrice)} ! (${group.currentQty}/${group.targetQty} unités réservées)"
                                         )
                                     },
                                     borderColor = FasoGreen,
@@ -171,7 +171,7 @@ fun GroupOrdersScreen(
                                     onClick = {
                                         shareTextMessage(
                                             context,
-                                            "🔥 Achat Groupé FasoGros (${group.sellerCity}) : ${group.productTitle} à ${formatFcfa(group.wholesalePrice)} !"
+                                            "🔥 Achat Groupé BABAKO (${group.sellerCity}) : ${group.productTitle} à ${formatFcfa(group.wholesalePrice)} !"
                                         )
                                     },
                                     shape = RoundedCornerShape(12.dp),

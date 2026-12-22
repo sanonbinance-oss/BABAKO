@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "FasoGros"
+rootProject.name = "BABAKO"
 
 include(":app")

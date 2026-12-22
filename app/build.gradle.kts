@@ -44,14 +44,14 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
-      buildConfigField("String", "BASE_URL", "\"https://api.fasogros.bf/api/\"")
+      buildConfigField("String", "BASE_URL", "\"https://babako.onrender.com/api/\"")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:3000/api/\"")
+      buildConfigField("String", "BASE_URL", "\"https://babako.onrender.com/api/\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

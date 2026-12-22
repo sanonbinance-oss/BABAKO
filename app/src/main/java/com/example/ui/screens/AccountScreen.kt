@@ -138,7 +138,7 @@ fun AccountScreen(
                                 Icon(if (user?.role == "wholesaler") Icons.Rounded.Storefront else Icons.Rounded.Person, contentDescription = null, tint = FasoWhite)
                             }
                             Column {
-                                Text(user?.fullName ?: "Mon Compte FasoGros", style = MaterialTheme.typography.headlineSmall, color = FasoWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(user?.fullName ?: "Mon Compte BABAKO", style = MaterialTheme.typography.headlineSmall, color = FasoWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(if (user != null) "${user.phone} • ${user.city}" else "Connexion ou inscription obligatoire", style = MaterialTheme.typography.bodySmall, color = FasoWhite.copy(alpha = 0.78f))
                             }
                         }
@@ -227,8 +227,8 @@ fun AccountScreen(
                                             Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = FasoAmber)
                                             Text("Abonnement Pro (${formatFcfa(FasoConstants.PRO_PLAN_PRICE_FCFA)}/mois)", style = MaterialTheme.typography.titleSmall, color = FasoNavy)
                                         }
-                                        Text("Produits illimités + 10 crédits RFQ offerts. Activation automatique par webhook Kkiapay.", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
-                                        CompactPrimaryButton("Souscrire via Kkiapay", { onInitiatePayment("subscription_pro", null) }, containerColor = FasoNavy, modifier = Modifier.fillMaxWidth())
+                                        Text("Produits illimités + 10 crédits RFQ offerts. Activation automatique par CinetPay (Orange Money / Moov Money).", style = MaterialTheme.typography.bodySmall, color = FasoSlate)
+                                        CompactPrimaryButton("Souscrire via CinetPay", { onInitiatePayment("subscription_pro", null) }, containerColor = FasoNavy, modifier = Modifier.fillMaxWidth())
                                     }
                                 }
                             } else if (user.subscriptionTier == "pro") {
@@ -334,7 +334,7 @@ fun AccountScreen(
                         OutlinedTextField(
                             value = apiUrlInput,
                             onValueChange = { apiUrlInput = it },
-                            label = { Text("BASE_URL (ex: https://api.fasogros.bf/api/)") },
+                            label = { Text("BASE_URL (https://babako.onrender.com/api/)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)

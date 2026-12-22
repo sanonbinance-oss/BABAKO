@@ -611,7 +611,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => 
     const unitUsed = canUseWholesale ? product.wholesale_price : product.unit_price;
     const totalAmount = unitUsed * qty;
     const commissionAmount = Math.round(totalAmount * COMMISSION_RATE);
-    const paymentRef = `FG-ORD-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+    const paymentRef = `BBK-ORD-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
     const deliveryCode = generatePin();
 
     // Décrément atomique du stock (trigger DB passe is_active = FALSE si stock = 0)
@@ -637,7 +637,11 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => 
     res.status(201).json({
       order: insertedOrder.rows[0],
       payment_reference: paymentRef,
-      kkiapay_public_key: process.env.KKIAPAY_PUBLIC_KEY || '',
+      cinetpay_configured: Boolean(
+        process.env.CINETPAY_API_KEY &&
+        process.env.CINETPAY_SITE_ID &&
+        process.env.CINETPAY_SECRET_KEY
+      ),
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -718,7 +722,7 @@ app.post('/api/orders/:id/confirm-delivery', requireAuth, async (req: AuthReques
     );
     await client.query(
       `INSERT INTO wallet_ledger (order_id, payment_reference, entry_type, direction, amount_fcfa, note)
-       VALUES ($1, $2, 'platform_commission', 'credit', $3, 'Commission 3% FasoGros')`,
+       VALUES ($1, $2, 'platform_commission', 'credit', $3, 'Commission 3% BABAKO')`,
       [order.id, order.payment_reference, order.commission_amount]
     );
     await client.query('COMMIT');
@@ -892,5 +896,5 @@ app.post('/api/rfq/offers/:id/unlock', requireAuth, async (req: AuthRequest, res
 });
 
 app.listen(PORT, () => {
-  console.log(`FasoGros Production API active sur le port ${PORT}`);
+  console.log(`BABAKO Production API active sur le port ${PORT}`);
 });

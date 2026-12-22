@@ -9,7 +9,7 @@ if (!connectionString) {
 }
 
 export const pool = new Pool({
-  connectionString: connectionString || 'postgresql://postgres@localhost:5432/fasogros_db',
+  connectionString: connectionString || 'postgresql://postgres@localhost:5432/babako_db',
   ssl: process.env.NODE_ENV === 'production' && connectionString && !connectionString.includes('localhost')
     ? { rejectUnauthorized: true }
     : false,
