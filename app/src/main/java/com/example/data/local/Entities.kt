@@ -14,8 +14,10 @@ data class UserEntity(
     val isSuperAdmin: Boolean = false,
     val subscriptionTier: String = "free",
     val subscriptionStatus: String = "trial", // "trial" | "active" | "expired"
-    val subscriptionPlan: String = "trial",   // "trial" | "mensuel" | "annuel"
+    val subscriptionPlan: String = "trial",   // "trial" | "1 Mois" | "3 Mois" | "6 Mois" | "1 An" | "free"
     val subscriptionExpiresAt: String? = null,
+    val daysRemaining: Int = 0,
+    val expiringSoon: Boolean = false,
     val rfqCredits: Int = 0,
     val walletBalance: Int = 0
 )

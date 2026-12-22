@@ -1,4 +1,4 @@
-import express, { Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -113,14 +113,25 @@ function generatePin(): string {
 function publicUser(row: Record<string, unknown>) {
   const phone = String(row.phone || '');
   const role = String(row.role || 'individual');
+  const isSeller = role === 'merchant' || role === 'wholesaler';
   const expiresAt = row.subscription_expires_at ? new Date(String(row.subscription_expires_at)) : null;
-  const expiredByDate =
-    (role === 'merchant' || role === 'wholesaler') &&
-    expiresAt !== null &&
-    !Number.isNaN(expiresAt.getTime()) &&
-    expiresAt.getTime() < Date.now();
+  const hasValidExpiry = expiresAt !== null && !Number.isNaN(expiresAt.getTime());
+  const msRemaining = hasValidExpiry ? expiresAt!.getTime() - Date.now() : 0;
+  const daysRemaining = hasValidExpiry && msRemaining > 0 ? Math.ceil(msRemaining / 86_400_000) : 0;
+  const expiredByDate = isSeller && hasValidExpiry && msRemaining <= 0;
   const rawStatus = String(row.subscription_status || 'trial');
   const effectiveStatus = expiredByDate ? 'expired' : rawStatus;
+  const isPremiumActive =
+    role === 'super_admin' ||
+    (effectiveStatus === 'active' && (!hasValidExpiry || msRemaining > 0));
+  const isVerifiedActive =
+    role === 'super_admin' || (isSeller && isPremiumActive) || (!isSeller && Boolean(row.is_verified));
+  const expiringSoon =
+    isSeller &&
+    !expiredByDate &&
+    (effectiveStatus === 'active' || effectiveStatus === 'trial') &&
+    daysRemaining > 0 &&
+    daysRemaining <= 3;
 
   return {
     id: row.id,
@@ -128,12 +139,14 @@ function publicUser(row: Record<string, unknown>) {
     phone,
     city: row.city,
     role,
-    is_verified: Boolean(row.is_verified),
+    is_verified: isVerifiedActive,
     is_super_admin: role === 'super_admin' || isFounderPhone(phone),
-    subscription_tier: row.subscription_tier || 'free',
+    subscription_tier: isPremiumActive ? 'pro' : 'free',
     subscription_status: effectiveStatus,
-    subscription_plan: String(row.subscription_plan || 'trial'),
+    subscription_plan: expiredByDate ? 'free' : String(row.subscription_plan || 'trial'),
     subscription_expires_at: row.subscription_expires_at,
+    days_remaining: daysRemaining,
+    expiring_soon: expiringSoon,
     rfq_credits: Number(row.rfq_credits || 0),
     wallet_balance: Number(row.wallet_balance || 0),
     created_at: row.created_at,
@@ -141,29 +154,75 @@ function publicUser(row: Record<string, unknown>) {
 }
 
 async function ensureSchemaMigrations(): Promise<void> {
-  try {
-    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial'`);
-    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial'`);
-    await pool.query(`ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120)`);
-    await pool.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check`);
-    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT ''`);
-    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0`);
-    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0`);
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS buy_requests (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        user_name VARCHAR(120) NOT NULL,
-        user_phone VARCHAR(30) NOT NULL,
-        title VARCHAR(200) NOT NULL,
-        quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
-        city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
-        max_budget INTEGER CHECK (max_budget IS NULL OR max_budget > 0),
-        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-  } catch (err) {
-    console.warn('Migration SQL automatique ignorée ou en attente :', err);
+  const statements = [
+    `CREATE EXTENSION IF NOT EXISTS "pgcrypto"`,
+    `CREATE TABLE IF NOT EXISTS users (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       full_name VARCHAR(120) NOT NULL,
+       phone VARCHAR(30) UNIQUE NOT NULL,
+       password_hash TEXT NOT NULL,
+       city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
+       role VARCHAR(20) NOT NULL DEFAULT 'individual',
+       is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+       subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free',
+       subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial',
+       subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial',
+       subscription_expires_at TIMESTAMP WITH TIME ZONE,
+       rfq_credits INTEGER NOT NULL DEFAULT 0,
+       wallet_balance INTEGER NOT NULL DEFAULT 0,
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free'`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial'`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial'`,
+    `ALTER TABLE users ALTER COLUMN subscription_plan TYPE VARCHAR(40)`,
+    `ALTER TABLE users DROP CONSTRAINT IF EXISTS users_subscription_plan_check`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMP WITH TIME ZONE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS rfq_credits INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_balance INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+    `ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120)`,
+    `ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT ''`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0`,
+    `CREATE TABLE IF NOT EXISTS buy_requests (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       user_name VARCHAR(120) NOT NULL,
+       user_phone VARCHAR(30) NOT NULL,
+       title VARCHAR(200) NOT NULL,
+       quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+       city VARCHAR(120) NOT NULL DEFAULT 'Ouagadougou',
+       max_budget INTEGER CHECK (max_budget IS NULL OR max_budget > 0),
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_buy_requests_city_created ON buy_requests(city, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS activation_codes (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       code VARCHAR(32) UNIQUE NOT NULL,
+       plan_name VARCHAR(40) NOT NULL,
+       duration_days INTEGER NOT NULL CHECK (duration_days > 0),
+       is_used BOOLEAN NOT NULL DEFAULT FALSE,
+       used_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+       used_by_phone VARCHAR(30),
+       used_by_name VARCHAR(120),
+       used_at TIMESTAMP WITH TIME ZONE,
+       created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_activation_codes_used ON activation_codes(is_used, created_at DESC)`,
+  ];
+
+  for (const sql of statements) {
+    try {
+      await pool.query(sql);
+    } catch (err) {
+      console.warn('Migration SQL ignorée:', sql.slice(0, 60), err);
+    }
   }
 }
 
@@ -218,27 +277,55 @@ app.post(
 // AUTHENTIFICATION & CONFORMITÉ GOOGLE PLAY
 // ====================================================================
 app.post('/api/auth/register', async (req, res: Response) => {
-  const { full_name, phone, password, city, role } = req.body;
-  const cleanPhone = normalizePhone(String(phone || ''));
-  const cleanName = String(full_name || '').trim();
-  const cleanCity = String(city || '').trim() || 'Ouagadougou';
-  const cleanPass = String(password || '');
-  if (cleanName.length < 2 || cleanPhone.length < 8 || cleanPass.length < 4) {
-    res.status(400).json({ error: 'Nom, numéro valide et mot de passe / code PIN (min 4 caractères) requis.' });
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const rawName = body.full_name ?? body.fullName ?? '';
+  const rawPhone = body.phone ?? '';
+  const rawPassword = body.password ?? '';
+  const rawCity = body.city ?? '';
+  const rawRole = String(body.role ?? '').trim().toLowerCase() as UserRole;
+
+  const cleanPhone = normalizePhone(String(rawPhone));
+  const phoneDigits = cleanPhone.replace(/\D/g, '');
+  const cleanName = String(rawName).trim();
+  const cleanCity = String(rawCity).trim() || 'Ouagadougou';
+  const cleanPass = String(rawPassword);
+
+  if (cleanName.length < 2) {
+    res.status(400).json({ error: 'Veuillez saisir votre nom complet ou le nom de votre boutique (2 caractères minimum).' });
     return;
   }
-  if (!REGISTER_ROLES.includes(role)) {
-    res.status(400).json({ error: 'Choisissez un profil : Particulier, Commerçant ou Grossiste.' });
+  if (phoneDigits.length < 8) {
+    res.status(400).json({ error: 'Numéro de téléphone invalide. Saisissez au moins 8 chiffres (ex : +22670000000).' });
+    return;
+  }
+  if (cleanPass.length < 4) {
+    res.status(400).json({ error: 'Le mot de passe ou code PIN doit contenir au moins 4 caractères.' });
+    return;
+  }
+  if (!REGISTER_ROLES.includes(rawRole)) {
+    res.status(400).json({ error: 'Choisissez un profil valide : Particulier, Commerçant ou Grossiste.' });
     return;
   }
 
-  const assignedRole: UserRole = isFounderPhone(cleanPhone) ? 'super_admin' : role;
+  const assignedRole: UserRole = isFounderPhone(cleanPhone) ? 'super_admin' : rawRole;
   const initialCredits = assignedRole === 'wholesaler' ? 2 : 0;
   const isSeller = assignedRole === 'merchant' || assignedRole === 'wholesaler';
   const initialStatus = isSeller ? 'trial' : 'active';
-  const initialPlan = isSeller ? 'trial' : 'mensuel';
+  const initialPlan = isSeller ? 'trial' : 'free';
+  const last8 = phoneDigits.slice(-8);
 
   try {
+    const existing = await pool.query(
+      `SELECT id FROM users
+       WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $2
+       LIMIT 1`,
+      [cleanPhone, last8]
+    );
+    if (existing.rows.length > 0) {
+      res.status(409).json({ error: 'Ce numéro de téléphone est déjà inscrit. Utilisez l’onglet Connexion.' });
+      return;
+    }
+
     const hash = await bcrypt.hash(cleanPass, 12);
     const result = await pool.query(
       `INSERT INTO users (
@@ -271,22 +358,32 @@ app.post('/api/auth/register', async (req, res: Response) => {
     const token = signToken({ userId: user.id, role: user.role, phone: user.phone });
     res.status(201).json({ token, user: publicUser(user) });
   } catch (err: unknown) {
-    const pgErr = err as { code?: string };
+    const pgErr = err as { code?: string; message?: string };
     if (pgErr.code === '23505') {
-      res.status(409).json({ error: 'Ce numéro de téléphone est déjà inscrit.' });
+      res.status(409).json({ error: 'Ce numéro de téléphone est déjà inscrit. Utilisez l’onglet Connexion.' });
+      return;
+    }
+    if (pgErr.code === '42703' || pgErr.code === '42P01') {
+      void ensureSchemaMigrations();
+      res.status(503).json({ error: 'Mise à jour de la base en cours. Veuillez réessayer dans quelques secondes.' });
       return;
     }
     console.error('Register error:', err);
-    res.status(500).json({ error: 'Erreur lors de la création du compte.' });
+    res.status(500).json({ error: pgErr.message ? `Erreur serveur lors de l’inscription (${pgErr.message}).` : 'Erreur lors de la création du compte.' });
   }
 });
 
 app.post('/api/auth/login', async (req, res: Response) => {
-  const cleanPhone = normalizePhone(String(req.body.phone || ''));
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const cleanPhone = normalizePhone(String(body.phone ?? ''));
   const phoneDigits = cleanPhone.replace(/\D/g, '');
-  const password = String(req.body.password || '');
-  if (phoneDigits.length < 8 || !password) {
-    res.status(400).json({ error: 'Numéro et mot de passe / code PIN requis.' });
+  const password = String(body.password ?? '');
+  if (phoneDigits.length < 8) {
+    res.status(400).json({ error: 'Veuillez saisir un numéro de téléphone valide (8 chiffres minimum).' });
+    return;
+  }
+  if (!password) {
+    res.status(400).json({ error: 'Veuillez saisir votre mot de passe ou code PIN.' });
     return;
   }
   const last8 = phoneDigits.slice(-8);
@@ -402,15 +499,21 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
     const result = await pool.query(
       `SELECT p.*, u.full_name AS seller_name, u.phone AS seller_phone,
               u.city AS seller_city,
-              u.subscription_status AS seller_subscription_status,
+              CASE
+                WHEN u.role IN ('merchant', 'wholesaler')
+                     AND u.subscription_expires_at IS NOT NULL
+                     AND u.subscription_expires_at <= CURRENT_TIMESTAMP
+                THEN 'expired'
+                ELSE u.subscription_status
+              END AS seller_subscription_status,
               u.subscription_expires_at AS seller_subscription_expires_at,
-              (u.is_verified = TRUE OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) AS seller_verified,
+              (u.role = 'super_admin' OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) AS seller_verified,
               COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
        FROM products p
        JOIN users u ON u.id = p.seller_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY (p.is_boosted AND (p.boost_expires_at IS NULL OR p.boost_expires_at > CURRENT_TIMESTAMP)) DESC,
-                (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP)) DESC,
+                (u.role = 'super_admin' OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) DESC,
                 p.created_at DESC`,
       params
     );
@@ -462,28 +565,24 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     const user = uRes.rows[0];
     const isSeller = user.role === 'merchant' || user.role === 'wholesaler';
     const isExpiredByDate =
-      user.subscription_expires_at && new Date(user.subscription_expires_at).getTime() < Date.now();
-    const isSubActive =
-      !isExpiredByDate &&
-      (user.subscription_status === 'active' || user.subscription_status === 'trial');
+      user.subscription_expires_at && new Date(user.subscription_expires_at).getTime() <= Date.now();
+    const hasUnlimitedQuota =
+      user.role === 'super_admin' ||
+      (isSeller &&
+        !isExpiredByDate &&
+        (user.subscription_status === 'active' || user.subscription_status === 'trial'));
 
-    if (isSeller && !isSubActive) {
-      res.status(403).json({
-        error: 'Votre abonnement vendeur a expiré. Contactez BABAKO pour activer votre formule Mensuelle ou Annuelle.',
-      });
-      return;
-    }
-
-    if (user.role === 'individual') {
+    if (!hasUnlimitedQuota) {
       const limit = FREE_LISTING_LIMITS.individual ?? 3;
       const countRes = await pool.query(
         `SELECT COUNT(*)::int AS total FROM products WHERE seller_id = $1 AND is_active = TRUE`,
         [req.user!.userId]
       );
       if (countRes.rows[0].total >= limit) {
-        res.status(403).json({
-          error: `Limite atteinte (${limit} annonces actives gratuites pour un compte Particulier).`,
-        });
+        const message = isSeller
+          ? `Plan de base gratuit limité à ${limit} produits actifs. Saisissez un code d’activation Premium pour publier en illimité et retrouver votre badge Vendeur Vérifié.`
+          : `Limite atteinte (${limit} annonces actives gratuites pour un compte Particulier).`;
+        res.status(403).json({ error: message });
         return;
       }
     }
@@ -1157,6 +1256,98 @@ app.delete('/api/requests/:id', requireAuth, async (req: AuthRequest, res: Respo
     console.error('DELETE /api/requests/:id error:', err);
     res.status(500).json({ error: 'Erreur suppression de la demande.' });
   }
+});
+
+// ====================================================================
+// ACTIVATION D'ABONNEMENT PAR CODE (VOUCHER PREMIUM)
+// ====================================================================
+app.post('/api/subscriptions/redeem', requireAuth, async (req: AuthRequest, res: Response) => {
+  const rawCode = String(req.body?.code || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!rawCode || rawCode.length < 6) {
+    res.status(400).json({ error: 'Veuillez saisir un code d’activation valide (ex : BBK-8492-3105).' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const codeRes = await client.query(
+      `SELECT id, code, plan_name, duration_days, is_used
+       FROM activation_codes
+       WHERE UPPER(code) = $1
+       FOR UPDATE`,
+      [rawCode]
+    );
+    if (codeRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Code d’activation introuvable. Vérifiez la saisie et réessayez.' });
+      return;
+    }
+    const voucher = codeRes.rows[0];
+    if (voucher.is_used) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Ce code d’activation a déjà été utilisé.' });
+      return;
+    }
+
+    const userRes = await client.query(
+      `SELECT id, full_name, phone, role FROM users WHERE id = $1 FOR UPDATE`,
+      [req.user!.userId]
+    );
+    if (userRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+      return;
+    }
+    const userRow = userRes.rows[0];
+
+    const updatedUserRes = await client.query(
+      `UPDATE users
+       SET subscription_status = 'active',
+           subscription_plan = $1,
+           subscription_tier = 'pro',
+           is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
+           subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + ($2 || ' days')::INTERVAL
+       WHERE id = $3
+       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier,
+                 subscription_status, subscription_plan, subscription_expires_at,
+                 rfq_credits, wallet_balance, created_at`,
+      [voucher.plan_name, Number(voucher.duration_days), req.user!.userId]
+    );
+
+    await client.query(
+      `UPDATE activation_codes
+       SET is_used = TRUE,
+           used_by_user_id = $1,
+           used_by_phone = $2,
+           used_by_name = $3,
+           used_at = CURRENT_TIMESTAMP
+       WHERE id = $4`,
+      [userRow.id, userRow.phone, userRow.full_name, voucher.id]
+    );
+
+    await client.query('COMMIT');
+    res.status(200).json({
+      message: `Félicitations ! Abonnement Premium ${voucher.plan_name} (+${voucher.duration_days} jours) activé.`,
+      plan_name: voucher.plan_name,
+      duration_days: Number(voucher.duration_days),
+      user: publicUser(updatedUserRes.rows[0]),
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Redeem activation code error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’activation du code. Réessayez.' });
+  } finally {
+    client.release();
+  }
+});
+
+// Gestionnaire global d'erreurs JSON (garantit { error: "..." } même sur JSON malformé)
+app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('API Error:', err.message);
+  const status = typeof err.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+  res.status(status).json({ error: err.message || 'Erreur interne du serveur.' });
 });
 
 app.listen(PORT, () => {

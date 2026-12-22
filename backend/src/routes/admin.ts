@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import crypto from 'crypto';
 import { pool } from '../db';
 import { AuthRequest, isSuperAdmin, requireAuth } from '../middleware';
 
@@ -21,16 +22,21 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
     );
     const now = Date.now();
     const rows = result.rows.map((u) => {
-      const expiredByDate =
-        u.subscription_expires_at && new Date(u.subscription_expires_at).getTime() < now;
-      const effectiveStatus =
-        (u.role === 'merchant' || u.role === 'wholesaler') && expiredByDate
-          ? 'expired'
-          : u.subscription_status || 'trial';
+      const expiresAt = u.subscription_expires_at ? new Date(String(u.subscription_expires_at)) : null;
+      const validExpiry = expiresAt !== null && !Number.isNaN(expiresAt.getTime());
+      const msLeft = validExpiry ? expiresAt!.getTime() - now : 0;
+      const daysRemaining = validExpiry && msLeft > 0 ? Math.ceil(msLeft / 86_400_000) : 0;
+      const isSeller = u.role === 'merchant' || u.role === 'wholesaler';
+      const expiredByDate = isSeller && validExpiry && msLeft <= 0;
+      const effectiveStatus = expiredByDate ? 'expired' : (u.subscription_status || 'trial');
+      const isVerifiedActive = u.role === 'super_admin' || (effectiveStatus === 'active' && !expiredByDate && Boolean(u.is_verified));
       return {
         ...u,
+        is_verified: isVerifiedActive,
         subscription_status: effectiveStatus,
         subscription_plan: u.subscription_plan || 'trial',
+        subscription_tier: effectiveStatus === 'active' && !expiredByDate ? 'pro' : 'free',
+        days_remaining: daysRemaining,
         products_count: Number(u.products_count || 0),
       };
     });
@@ -41,59 +47,69 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
   }
 });
 
-// Activer / renouveler abonnement Mensuel (+30j), Annuel (+365j), Essai (+7j) ou Suspendre
+// Activer / renouveler abonnement (+30j, +90j, +180j, +365j, +7j) ou Suspendre
 adminRouter.patch('/users/:userId/subscription', async (req: AuthRequest, res: Response) => {
   const { userId } = req.params;
   const action = String(req.body?.action || '').trim().toLowerCase();
-  if (!['mensuel', 'annuel', 'suspend', 'trial'].includes(action)) {
-    res.status(400).json({ error: 'Action invalide (mensuel, annuel, trial ou suspend).' });
+
+  const planMap: Record<string, { planName: string; days: number; label: string }> = {
+    mensuel: { planName: '1 Mois', days: 30, label: '1 Mois (+30 jours)' },
+    '1 mois': { planName: '1 Mois', days: 30, label: '1 Mois (+30 jours)' },
+    '3 mois': { planName: '3 Mois', days: 90, label: '3 Mois (+90 jours)' },
+    '6 mois': { planName: '6 Mois', days: 180, label: '6 Mois (+180 jours)' },
+    annuel: { planName: '1 An', days: 365, label: '1 An (+365 jours)' },
+    '1 an': { planName: '1 An', days: 365, label: '1 An (+365 jours)' },
+  };
+
+  if (!planMap[action] && !['suspend', 'trial'].includes(action)) {
+    res.status(400).json({ error: 'Action invalide (mensuel, 3 mois, 6 mois, annuel, trial ou suspend).' });
     return;
   }
 
   try {
-    let query = '';
+    let result;
     let message = '';
-    if (action === 'mensuel') {
-      query = `UPDATE users
-               SET subscription_status = 'active',
-                   subscription_plan = 'mensuel',
-                   subscription_tier = 'pro',
-                   is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
-                   subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + INTERVAL '30 days'
-               WHERE id = $1
-               RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement Mensuel activé (+30 jours) — badge Vendeur Vérifié attribué.';
-    } else if (action === 'annuel') {
-      query = `UPDATE users
-               SET subscription_status = 'active',
-                   subscription_plan = 'annuel',
-                   subscription_tier = 'pro',
-                   is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
-                   subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + INTERVAL '365 days'
-               WHERE id = $1
-               RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement Annuel activé (+365 jours) — badge Vendeur Vérifié attribué.';
+    if (planMap[action]) {
+      const cfg = planMap[action];
+      result = await pool.query(
+        `UPDATE users
+         SET subscription_status = 'active',
+             subscription_plan = $1,
+             subscription_tier = 'pro',
+             is_verified = CASE WHEN role IN ('merchant', 'wholesaler', 'super_admin') THEN TRUE ELSE is_verified END,
+             subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + ($2 || ' days')::INTERVAL
+         WHERE id = $3
+         RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`,
+        [cfg.planName, cfg.days, userId]
+      );
+      message = `Abonnement Premium ${cfg.label} activé — badge Vendeur Vérifié attribué.`;
     } else if (action === 'trial') {
-      query = `UPDATE users
-               SET subscription_status = 'trial',
-                   subscription_plan = 'trial',
-                   subscription_tier = 'free',
-                   subscription_expires_at = CURRENT_TIMESTAMP + INTERVAL '7 days'
-               WHERE id = $1
-               RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
+      result = await pool.query(
+        `UPDATE users
+         SET subscription_status = 'trial',
+             subscription_plan = 'trial',
+             subscription_tier = 'free',
+             subscription_expires_at = CURRENT_TIMESTAMP + INTERVAL '7 days'
+         WHERE id = $1
+         RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`,
+        [userId]
+      );
       message = 'Essai gratuit accordé (+7 jours).';
     } else {
-      query = `UPDATE users
-               SET subscription_status = 'expired',
-                   subscription_tier = 'free',
-                   is_verified = CASE WHEN role = 'super_admin' THEN TRUE ELSE FALSE END,
-                   subscription_expires_at = CURRENT_TIMESTAMP
-               WHERE id = $1
-               RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`;
-      message = 'Abonnement suspendu.';
+      result = await pool.query(
+        `UPDATE users
+         SET subscription_status = 'expired',
+             subscription_plan = 'free',
+             subscription_tier = 'free',
+             is_verified = CASE WHEN role = 'super_admin' THEN TRUE ELSE FALSE END,
+             subscription_expires_at = CURRENT_TIMESTAMP
+         WHERE id = $1
+         RETURNING id, full_name, phone, city, role, is_verified, subscription_tier, subscription_status, subscription_plan, subscription_expires_at`,
+        [userId]
+      );
+      message = 'Abonnement suspendu (retour au Plan de Base Gratuit).';
     }
 
-    const result = await pool.query(query, [userId]);
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Utilisateur introuvable.' });
       return;
@@ -102,6 +118,100 @@ adminRouter.patch('/users/:userId/subscription', async (req: AuthRequest, res: R
   } catch (err) {
     console.error('Admin subscription update error:', err);
     res.status(500).json({ error: 'Erreur lors de la mise à jour de l’abonnement.' });
+  }
+});
+
+// ====================================================================
+// GÉNÉRATEUR & GESTION DES CODES D'ACTIVATION PREMIUM (VOUCHERS)
+// ====================================================================
+const VOUCHER_PRESETS: Array<{ key: string; planName: string; durationDays: number }> = [
+  { key: '1 mois', planName: '1 Mois', durationDays: 30 },
+  { key: 'mensuel', planName: '1 Mois', durationDays: 30 },
+  { key: '3 mois', planName: '3 Mois', durationDays: 90 },
+  { key: '6 mois', planName: '6 Mois', durationDays: 180 },
+  { key: '1 an', planName: '1 An', durationDays: 365 },
+  { key: 'annuel', planName: '1 An', durationDays: 365 },
+];
+
+function generateActivationCode(): string {
+  const part1 = crypto.randomInt(1000, 10000);
+  const part2 = crypto.randomInt(1000, 10000);
+  return `BBK-${part1}-${part2}`;
+}
+
+adminRouter.post('/codes/generate', async (req: AuthRequest, res: Response) => {
+  const rawPlan = String(req.body?.plan_name || req.body?.plan || '').trim().toLowerCase();
+  const rawDays = Number(req.body?.duration_days || 0);
+
+  let preset = VOUCHER_PRESETS.find((p) => p.key === rawPlan);
+  if (!preset && [30, 90, 180, 365].includes(rawDays)) {
+    preset = VOUCHER_PRESETS.find((p) => p.durationDays === rawDays);
+  }
+  if (!preset) {
+    res.status(400).json({
+      error: 'Forfait invalide. Choisissez : 1 Mois (30j), 3 Mois (90j), 6 Mois (180j) ou 1 An (365j).',
+    });
+    return;
+  }
+
+  try {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = generateActivationCode();
+      try {
+        const inserted = await pool.query(
+          `INSERT INTO activation_codes (code, plan_name, duration_days, created_by_user_id)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, code, plan_name, duration_days, is_used, used_by_user_id,
+                     used_by_phone, used_by_name, used_at, created_at`,
+          [candidate, preset.planName, preset.durationDays, req.user!.userId]
+        );
+        res.status(201).json({
+          message: `Code ${preset.planName} (${preset.durationDays} jours) généré avec succès !`,
+          code: inserted.rows[0],
+        });
+        return;
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr.code !== '23505') throw err;
+      }
+    }
+    res.status(500).json({ error: 'Impossible de générer un code unique. Réessayez.' });
+  } catch (err) {
+    console.error('Generate activation code error:', err);
+    res.status(500).json({ error: 'Erreur lors de la génération du code.' });
+  }
+});
+
+adminRouter.get('/codes', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, code, plan_name, duration_days, is_used, used_by_user_id,
+              used_by_phone, used_by_name, used_at, created_at
+       FROM activation_codes
+       ORDER BY created_at DESC
+       LIMIT 200`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('List activation codes error:', err);
+    res.status(500).json({ error: 'Erreur chargement des codes d’activation.' });
+  }
+});
+
+adminRouter.delete('/codes/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `DELETE FROM activation_codes WHERE id = $1 AND is_used = FALSE RETURNING id`,
+      [req.params.id]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Code introuvable ou déjà utilisé.' });
+      return;
+    }
+    res.json({ message: 'Code supprimé.' });
+  } catch (err) {
+    console.error('Delete activation code error:', err);
+    res.status(500).json({ error: 'Erreur suppression du code.' });
   }
 });
 

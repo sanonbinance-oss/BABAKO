@@ -89,7 +89,11 @@ data class FasoUiState(
     val searchQuery: String = "",
     val isSyncing: Boolean = true,
     val hasLoadedOnce: Boolean = false,
-    val isAuthLoading: Boolean = false
+    val isAuthLoading: Boolean = false,
+    val authError: String? = null,
+    val isRedeemingCode: Boolean = false,
+    val redeemMessage: String? = null,
+    val redeemError: String? = null
 )
 
 sealed interface UiEvent {
@@ -122,6 +126,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _isSyncing = MutableStateFlow(true)
     private val _hasLoadedOnce = MutableStateFlow(false)
     private val _isAuthLoading = MutableStateFlow(false)
+    private val _authError = MutableStateFlow<String?>(null)
+    private val _isRedeemingCode = MutableStateFlow(false)
+    private val _redeemMessage = MutableStateFlow<String?>(null)
+    private val _redeemError = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
     val events = _events.asSharedFlow()
@@ -179,12 +187,22 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         ExtrasBundle(reqs, favs, dark)
     }
 
+    private val authFeedback = combine(
+        _authError,
+        _isRedeemingCode,
+        _redeemMessage,
+        _redeemError
+    ) { authErr, redeeming, redeemMsg, redeemErr ->
+        AuthFeedbackBundle(authErr, redeeming, redeemMsg, redeemErr)
+    }
+
     val uiState: StateFlow<FasoUiState> = combine(
         coreData,
         metaData,
         extrasData,
-        filters
-    ) { core, meta, extras, filter ->
+        filters,
+        authFeedback
+    ) { core, meta, extras, filter, fb ->
         val q = filter.query.trim().lowercase()
         val filtered = core.products.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
@@ -217,7 +235,11 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             searchQuery = filter.query,
             isSyncing = meta.syncing,
             hasLoadedOnce = meta.hasLoadedOnce,
-            isAuthLoading = meta.isAuthLoading
+            isAuthLoading = meta.isAuthLoading,
+            authError = fb.authError,
+            isRedeemingCode = fb.isRedeemingCode,
+            redeemMessage = fb.redeemMessage,
+            redeemError = fb.redeemError
         )
     }.stateIn(
         scope = viewModelScope,
@@ -366,13 +388,50 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun clearAuthError() { _authError.value = null }
+    fun clearRedeemFeedback() {
+        _redeemMessage.value = null
+        _redeemError.value = null
+    }
+
+    fun redeemActivationCode(code: String) {
+        if (_isRedeemingCode.value) return
+        val clean = code.trim().uppercase()
+        if (clean.length < 6) {
+            _redeemError.value = "Saisissez un code valide (ex : BBK-8492-3105)."
+            _redeemMessage.value = null
+            return
+        }
+        viewModelScope.launch {
+            _isRedeemingCode.value = true
+            _redeemError.value = null
+            _redeemMessage.value = null
+            when (val res = repository.redeemActivationCode(clean)) {
+                is AppResult.Success -> {
+                    _redeemMessage.value = res.message ?: "Abonnement Premium activé !"
+                    emit(res.message ?: "Abonnement Premium activé !")
+                }
+                is AppResult.Error -> {
+                    _redeemError.value = res.message
+                }
+            }
+            _isRedeemingCode.value = false
+        }
+    }
+
     fun register(fullName: String, phone: String, password: String, city: String, role: String) {
         if (_isAuthLoading.value) return
         viewModelScope.launch {
+            _authError.value = null
             _isAuthLoading.value = true
             when (val res = repository.register(fullName, phone, password, city, role)) {
-                is AppResult.Success -> emit(res.message ?: "Compte créé !")
-                is AppResult.Error -> emit(res.message, isError = true)
+                is AppResult.Success -> {
+                    _authError.value = null
+                    emit(res.message ?: "Compte créé !")
+                }
+                is AppResult.Error -> {
+                    _authError.value = res.message
+                }
             }
             _isAuthLoading.value = false
         }
@@ -381,10 +440,16 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun login(phone: String, password: String) {
         if (_isAuthLoading.value) return
         viewModelScope.launch {
+            _authError.value = null
             _isAuthLoading.value = true
             when (val res = repository.login(phone, password)) {
-                is AppResult.Success -> emit(res.message ?: "Connecté !")
-                is AppResult.Error -> emit(res.message, isError = true)
+                is AppResult.Success -> {
+                    _authError.value = null
+                    emit(res.message ?: "Connecté !")
+                }
+                is AppResult.Error -> {
+                    _authError.value = res.message
+                }
             }
             _isAuthLoading.value = false
         }
@@ -397,6 +462,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             _showFavoritesSheet.value = false
             _showOrdersSheet.value = false
             _showPublishSheet.value = false
+            _authError.value = null
+            _redeemMessage.value = null
+            _redeemError.value = null
             repository.logout()
             emit("Déconnecté.")
         }
@@ -610,5 +678,12 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         val syncing: Boolean,
         val hasLoadedOnce: Boolean,
         val isAuthLoading: Boolean
+    )
+
+    private data class AuthFeedbackBundle(
+        val authError: String?,
+        val isRedeemingCode: Boolean,
+        val redeemMessage: String?,
+        val redeemError: String?
     )
 }

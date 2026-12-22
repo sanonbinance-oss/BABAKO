@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "BABAKO"
 
 include(":app")
+include(":admin-app")

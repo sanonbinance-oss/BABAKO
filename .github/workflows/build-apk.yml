@@ -1,4 +1,4 @@
-name: Build & Release BABAKO APK
+name: Build & Release BABAKO APKs
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-apks:
     runs-on: ubuntu-latest
 
     steps:
@@ -31,11 +31,13 @@ jobs:
           VERSION_CODE="${{ github.run_number }}"
           VERSION_NAME="1.0.${{ github.run_number }}"
           TAG_NAME="v${VERSION_NAME}"
-          APK_NAME="BABAKO-v${VERSION_NAME}.apk"
+          APP_APK="BABAKO-v${VERSION_NAME}.apk"
+          ADMIN_APK="BABAKO-Admin-v${VERSION_NAME}.apk"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "app_apk=$APP_APK" >> "$GITHUB_OUTPUT"
+          echo "admin_apk=$ADMIN_APK" >> "$GITHUB_OUTPUT"
 
       - name: Detect Android project directory
         id: android_dir
@@ -82,7 +84,7 @@ jobs:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
         run: chmod +x "$PROJECT_DIR/gradlew"
 
-      - name: Build Debug APK
+      - name: Build BABAKO and BABAKO Admin Debug APKs
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
@@ -90,28 +92,39 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+          ./gradlew :app:assembleDebug :admin-app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
 
-      - name: Prepare versioned APK file
+      - name: Prepare versioned APK files
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
-          APK_NAME: ${{ steps.version.outputs.apk }}
+          APP_APK: ${{ steps.version.outputs.app_apk }}
+          ADMIN_APK: ${{ steps.version.outputs.admin_apk }}
         run: |
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APK_NAME"
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APP_APK"
+          cp "$PROJECT_DIR/admin-app/build/outputs/apk/debug/admin-app-debug.apk" "$ADMIN_APK"
 
       - name: Upload BABAKO Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: BABAKO-debug-apk
-          path: ${{ steps.version.outputs.apk }}
+          path: ${{ steps.version.outputs.app_apk }}
           if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Upload BABAKO Admin Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BABAKO-Admin-debug-apk
+          path: ${{ steps.version.outputs.admin_apk }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (both APKs)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: BABAKO ${{ steps.version.outputs.tag }}
-          files: ${{ steps.version.outputs.apk }}
+          files: |
+            ${{ steps.version.outputs.app_apk }}
+            ${{ steps.version.outputs.admin_apk }}
           generate_release_notes: true
           make_latest: "true"

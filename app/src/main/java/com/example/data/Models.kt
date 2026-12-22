@@ -96,6 +96,33 @@ fun formatShortDate(isoDate: String?): String {
     return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else datePart
 }
 
+fun daysRemainingFromIso(isoDate: String?): Int {
+    if (isoDate.isNullOrBlank()) return 0
+    return try {
+        val cleaned = isoDate.replace("Z", "+0000")
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        var parsedTime: Long? = null
+        for (p in patterns) {
+            try {
+                val sdf = java.text.SimpleDateFormat(p, Locale.US)
+                sdf.isLenient = true
+                parsedTime = sdf.parse(cleaned)?.time
+                if (parsedTime != null) break
+            } catch (_: Exception) { }
+        }
+        val target = parsedTime ?: return 0
+        val diff = target - System.currentTimeMillis()
+        if (diff <= 0L) 0 else kotlin.math.ceil(diff / 86_400_000.0).toInt()
+    } catch (_: Exception) {
+        0
+    }
+}
+
 fun isValidHttpUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     return try {

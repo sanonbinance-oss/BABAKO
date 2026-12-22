@@ -39,6 +39,7 @@ import com.example.data.remote.InitiatePaymentResponseDto
 import com.example.data.remote.JoinGroupOrderRequestDto
 import com.example.data.remote.LoginRequestDto
 import com.example.data.remote.ProductDto
+import com.example.data.remote.RedeemCodeRequestDto
 import com.example.data.remote.RegisterRequestDto
 import com.example.data.remote.ResolveDisputeRequestDto
 import com.example.data.remote.ShipOrderRequestDto
@@ -291,6 +292,22 @@ class FasoGrosRepository(
             val res = api.deleteAccount()
             logout()
             AppResult.Success(res.message ?: "Compte définitivement supprimé.")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun redeemActivationCode(code: String): AppResult<UserEntity> = withContext(Dispatchers.IO) {
+        try {
+            val clean = code.trim().uppercase()
+            val res = api.redeemActivationCode(RedeemCodeRequestDto(clean))
+            val updated = res.user?.toEntity()
+            if (updated != null) {
+                dao.saveUser(updated)
+            }
+            refreshAll()
+            val finalUser = updated ?: api.getMe().toEntity().also { dao.saveUser(it) }
+            AppResult.Success(finalUser, res.message ?: "Abonnement Premium activé !")
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }
@@ -690,6 +707,8 @@ class FasoGrosRepository(
         subscriptionStatus = subscriptionStatus,
         subscriptionPlan = subscriptionPlan,
         subscriptionExpiresAt = subscriptionExpiresAt,
+        daysRemaining = if (daysRemaining > 0) daysRemaining else daysRemainingFromIso(subscriptionExpiresAt),
+        expiringSoon = expiringSoon,
         rfqCredits = rfqCredits,
         walletBalance = walletBalance
     )
@@ -702,7 +721,7 @@ class FasoGrosRepository(
         whatsappPhone = whatsappPhone.ifBlank { sellerPhone },
         sellerCity = sellerCity,
         sellerRole = sellerRole,
-        sellerVerified = sellerVerified || sellerSubscriptionStatus == "active",
+        sellerVerified = sellerVerified,
         title = title,
         category = category,
         description = description,

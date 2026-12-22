@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -88,6 +90,8 @@ import com.example.ui.theme.WhatsAppInk
 @Composable
 fun GuestOnboardingShell(
     isAuthLoading: Boolean,
+    authError: String?,
+    onClearAuthError: () -> Unit,
     darkModeEnabled: Boolean,
     onToggleDarkMode: () -> Unit,
     onLogin: (phone: String, password: String) -> Unit,
@@ -156,6 +160,8 @@ fun GuestOnboardingShell(
                 )
                 else -> GuestAuthTab(
                     isAuthLoading = isAuthLoading,
+                    authError = authError,
+                    onClearAuthError = onClearAuthError,
                     darkModeEnabled = darkModeEnabled,
                     onToggleDarkMode = onToggleDarkMode,
                     onLogin = onLogin,
@@ -472,14 +478,20 @@ private fun ProfilePerk(role: String, detail: String) {
 @Composable
 private fun GuestAuthTab(
     isAuthLoading: Boolean,
+    authError: String?,
+    onClearAuthError: () -> Unit,
     darkModeEnabled: Boolean,
     onToggleDarkMode: () -> Unit,
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String, String) -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp)
+            .imePadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -508,6 +520,8 @@ private fun GuestAuthTab(
         item {
             AuthCard(
                 isLoading = isAuthLoading,
+                serverError = authError,
+                onClearError = onClearAuthError,
                 onLogin = onLogin,
                 onRegister = onRegister,
                 modifier = Modifier.padding(horizontal = 16.dp)

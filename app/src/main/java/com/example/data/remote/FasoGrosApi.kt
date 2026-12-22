@@ -37,6 +37,8 @@ data class UserDto(
     @Json(name = "subscription_status") val subscriptionStatus: String = "trial",
     @Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
     @Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
+    @Json(name = "days_remaining") val daysRemaining: Int = 0,
+    @Json(name = "expiring_soon") val expiringSoon: Boolean = false,
     @Json(name = "rfq_credits") val rfqCredits: Int = 0,
     @Json(name = "wallet_balance") val walletBalance: Int = 0
 )
@@ -266,6 +268,7 @@ data class AdminUserDto(
     @Json(name = "subscription_status") val subscriptionStatus: String = "trial",
     @Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
     @Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
+    @Json(name = "days_remaining") val daysRemaining: Int = 0,
     @Json(name = "products_count") val productsCount: Int = 0
 )
 
@@ -310,6 +313,36 @@ data class CreateBuyRequestDto(
 
 data class ViewCountResponseDto(@Json(name = "views_count") val viewsCount: Int = 0)
 data class WhatsappClickResponseDto(@Json(name = "whatsapp_clicks") val whatsappClicks: Int = 0)
+
+data class RedeemCodeRequestDto(val code: String)
+
+data class RedeemCodeResponseDto(
+    val message: String? = null,
+    @Json(name = "plan_name") val planName: String? = null,
+    @Json(name = "duration_days") val durationDays: Int = 0,
+    val user: UserDto? = null
+)
+
+data class ActivationCodeDto(
+    val id: String,
+    val code: String,
+    @Json(name = "plan_name") val planName: String,
+    @Json(name = "duration_days") val durationDays: Int,
+    @Json(name = "is_used") val isUsed: Boolean = false,
+    @Json(name = "used_by_phone") val usedByPhone: String? = null,
+    @Json(name = "used_by_name") val usedByName: String? = null,
+    @Json(name = "used_at") val usedAt: String? = null,
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+data class GenerateCodeRequestDto(
+    @Json(name = "plan_name") val planName: String
+)
+
+data class GenerateCodeResponseDto(
+    val message: String? = null,
+    val code: ActivationCodeDto? = null
+)
 
 interface FasoGrosApiService {
     @GET("health")
@@ -454,6 +487,19 @@ interface FasoGrosApiService {
 
     @POST("products/{id}/whatsapp-click")
     suspend fun trackProductWhatsappClick(@Path("id") id: String): WhatsappClickResponseDto
+
+    // Subscription activation codes (vouchers)
+    @POST("subscriptions/redeem")
+    suspend fun redeemActivationCode(@Body body: RedeemCodeRequestDto): RedeemCodeResponseDto
+
+    @POST("admin/codes/generate")
+    suspend fun generateActivationCode(@Body body: GenerateCodeRequestDto): GenerateCodeResponseDto
+
+    @GET("admin/codes")
+    suspend fun getActivationCodes(): List<ActivationCodeDto>
+
+    @DELETE("admin/codes/{id}")
+    suspend fun deleteActivationCode(@Path("id") id: String): MessageResponseDto
 }
 
 object ApiClientFactory {

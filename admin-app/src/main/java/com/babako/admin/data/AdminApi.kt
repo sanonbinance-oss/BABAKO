@@ -1,0 +1,141 @@
+package com.babako.admin.data
+
+import com.squareup.moshi.Json
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Path
+
+data class LoginRequestDto(
+    @param:Json(name = "phone") val phone: String,
+    @param:Json(name = "password") val password: String,
+)
+
+data class AdminAuthUserDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "full_name") val fullName: String = "",
+    @param:Json(name = "phone") val phone: String = "",
+    @param:Json(name = "city") val city: String = "",
+    @param:Json(name = "role") val role: String = "",
+    @param:Json(name = "is_super_admin") val isSuperAdmin: Boolean = false,
+)
+
+data class LoginResponseDto(
+    @param:Json(name = "token") val token: String = "",
+    @param:Json(name = "user") val user: AdminAuthUserDto = AdminAuthUserDto(),
+)
+
+data class AdminStatsDto(
+    @param:Json(name = "total_revenue_fcfa") val totalRevenueFcfa: Long = 0L,
+    @param:Json(name = "total_users") val totalUsers: Int = 0,
+    @param:Json(name = "active_subscriptions") val activeSubscriptions: Int = 0,
+    @param:Json(name = "trial_subscriptions") val trialSubscriptions: Int = 0,
+    @param:Json(name = "expired_subscriptions") val expiredSubscriptions: Int = 0,
+    @param:Json(name = "active_products") val activeProducts: Int = 0,
+    @param:Json(name = "total_orders") val totalOrders: Int = 0,
+    @param:Json(name = "open_disputes") val openDisputes: Int = 0,
+)
+
+data class AdminUserDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "full_name") val fullName: String = "",
+    @param:Json(name = "phone") val phone: String = "",
+    @param:Json(name = "city") val city: String = "",
+    @param:Json(name = "role") val role: String = "",
+    @param:Json(name = "is_verified") val isVerified: Boolean = false,
+    @param:Json(name = "subscription_tier") val subscriptionTier: String = "free",
+    @param:Json(name = "subscription_status") val subscriptionStatus: String = "trial",
+    @param:Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
+    @param:Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
+    @param:Json(name = "days_remaining") val daysRemaining: Int = 0,
+    @param:Json(name = "products_count") val productsCount: Int = 0,
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class UpdateSubscriptionRequestDto(
+    @param:Json(name = "action") val action: String,
+)
+
+data class MessageResponseDto(
+    @param:Json(name = "message") val message: String = "",
+)
+
+data class ActivationCodeDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "code") val code: String = "",
+    @param:Json(name = "plan_name") val planName: String = "",
+    @param:Json(name = "duration_days") val durationDays: Int = 30,
+    @param:Json(name = "is_used") val isUsed: Boolean = false,
+    @param:Json(name = "used_by_user_id") val usedByUserId: String? = null,
+    @param:Json(name = "used_by_phone") val usedByPhone: String? = null,
+    @param:Json(name = "used_by_name") val usedByName: String? = null,
+    @param:Json(name = "used_at") val usedAt: String? = null,
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class GenerateCodeRequestDto(
+    @param:Json(name = "plan_name") val planName: String,
+    @param:Json(name = "duration_days") val durationDays: Int,
+)
+
+data class GenerateCodeResponseDto(
+    @param:Json(name = "message") val message: String = "",
+    @param:Json(name = "code") val code: ActivationCodeDto = ActivationCodeDto(),
+)
+
+data class AdminProductDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "title") val title: String = "",
+    @param:Json(name = "price_unit") val priceUnit: Long = 0L,
+    @param:Json(name = "city") val city: String = "",
+    @param:Json(name = "category") val category: String = "",
+    @param:Json(name = "is_active") val isActive: Boolean = true,
+    @param:Json(name = "seller_name") val sellerName: String = "",
+    @param:Json(name = "seller_phone") val sellerPhone: String = "",
+    @param:Json(name = "seller_verified") val sellerVerified: Boolean = false,
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class ModerateProductRequestDto(
+    @param:Json(name = "is_active") val isActive: Boolean,
+)
+
+interface AdminApi {
+    @POST("auth/login")
+    suspend fun login(@Body body: LoginRequestDto): LoginResponseDto
+
+    @GET("admin/stats")
+    suspend fun getStats(): AdminStatsDto
+
+    @GET("admin/users")
+    suspend fun getUsers(): List<AdminUserDto>
+
+    @PATCH("admin/users/{userId}/subscription")
+    suspend fun updateUserSubscription(
+        @Path("userId") userId: String,
+        @Body body: UpdateSubscriptionRequestDto,
+    ): MessageResponseDto
+
+    @POST("admin/codes/generate")
+    suspend fun generateCode(@Body body: GenerateCodeRequestDto): GenerateCodeResponseDto
+
+    @GET("admin/codes")
+    suspend fun getCodes(): List<ActivationCodeDto>
+
+    @DELETE("admin/codes/{id}")
+    suspend fun deleteCode(@Path("id") id: String): MessageResponseDto
+
+    @GET("admin/products")
+    suspend fun getProducts(): List<AdminProductDto>
+
+    @PATCH("admin/products/{productId}")
+    suspend fun moderateProduct(
+        @Path("productId") productId: String,
+        @Body body: ModerateProductRequestDto,
+    ): MessageResponseDto
+
+    @DELETE("admin/products/{productId}")
+    suspend fun deleteProduct(@Path("productId") productId: String): MessageResponseDto
+}

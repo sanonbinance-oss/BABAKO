@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
@@ -48,6 +51,8 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -94,6 +99,7 @@ import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.FasoConstants
 import com.example.data.UserRole
+import com.example.data.daysRemainingFromIso
 import com.example.data.formatFcfa
 import com.example.data.formatShortDate
 import com.example.data.openWhatsAppChat
@@ -120,6 +126,9 @@ fun AccountScreen(
     adminState: AdminDashboardState,
     onLogin: (phone: String, password: String) -> Unit,
     onRegister: (fullName: String, phone: String, password: String, city: String, role: String) -> Unit,
+    onClearAuthError: () -> Unit,
+    onRedeemCode: (code: String) -> Unit,
+    onClearRedeemFeedback: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
@@ -141,6 +150,7 @@ fun AccountScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAdminSheet by remember { mutableStateOf(false) }
+    var activationCodeInput by remember { mutableStateOf("") }
 
     Box(
         modifier = modifier
@@ -151,8 +161,10 @@ fun AccountScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+                .widthIn(max = 720.dp)
+                .imePadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -216,7 +228,9 @@ fun AccountScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RoleBadge(user.role)
-                            if (user.isVerified || user.subscriptionStatus == "active") VerifiedBadge()
+                            val showVerifiedBadge = user.isSuperAdmin ||
+                                (user.isVerified && user.subscriptionStatus == "active")
+                            if (showVerifiedBadge) VerifiedBadge()
                         }
                     }
                 }
@@ -226,6 +240,8 @@ fun AccountScreen(
                 item {
                     AuthCard(
                         isLoading = uiState.isAuthLoading,
+                        serverError = uiState.authError,
+                        onClearError = onClearAuthError,
                         onLogin = onLogin,
                         onRegister = onRegister,
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -234,33 +250,89 @@ fun AccountScreen(
             } else {
                 val role = UserRole.fromKey(user.role)
                 val isSeller = role == UserRole.MERCHANT || role == UserRole.WHOLESALER
-                val isExpired = isSeller && !user.isSuperAdmin && user.subscriptionStatus == "expired"
+                val daysLeft = if (user.daysRemaining > 0) user.daysRemaining else daysRemainingFromIso(user.subscriptionExpiresAt)
+                val isExpired = isSeller && !user.isSuperAdmin &&
+                    (user.subscriptionStatus == "expired" || (!user.subscriptionExpiresAt.isNullOrBlank() && daysLeft <= 0))
+                val isExpiringSoon = isSeller && !user.isSuperAdmin && !isExpired && daysLeft in 1..3
                 val myProducts = uiState.products.filter { it.sellerId == user.id }
+                val activeProductsCount = myProducts.count { it.isActive }
+                val reachedFreeLimit = (isExpired || !isSeller) && !user.isSuperAdmin && activeProductsCount >= 3
                 val totalViews = myProducts.sumOf { it.viewsCount }
                 val totalWaClicks = myProducts.sumOf { it.whatsappClicks }
 
-                // Seller Subscription Card (Essai 7j / Actif / Expiré + WhatsApp renewal)
+                // Orange 3-day Expiry Warning Banner
+                if (isExpiringSoon) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("expiry_warning_banner"),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
+                            border = BorderStroke(1.5.dp, Color(0xFFEA580C))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEA580C),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text(
+                                        text = "Votre abonnement Premium expire dans $daysLeft jour(s) — Renouveler maintenant",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF9A3412)
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val msg = "Bonjour BABAKO, mon abonnement expire dans $daysLeft jour(s). Je souhaite renouveler mon code Premium.\n" +
+                                            "Nom : ${user.fullName}\nTéléphone : ${user.phone}"
+                                        openWhatsAppChat(context, FasoConstants.SUPPORT_WHATSAPP_PHONE, msg)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Chat, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Renouveler via WhatsApp", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Seller Subscription Card (Essai 7j / Premium Actif / Plan de Base Gratuit)
                 if (isSeller && !user.isSuperAdmin) {
                     item {
                         val expLabel = formatShortDate(user.subscriptionExpiresAt)
-                        val (bgColor, fgColor, titleText, descText) = when (user.subscriptionStatus) {
-                            "active" -> SubUiState(
+                        val (bgColor, fgColor, titleText, descText) = when {
+                            isExpired -> SubUiState(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                Color(0xFF475569),
+                                "Plan de Base (Gratuit) actif",
+                                "Abonnement expiré : limite de 3 produits actifs, sans badge Vendeur Vérifié ni priorité catalogue. Activez un code Premium ci-dessous !"
+                            )
+                            user.subscriptionStatus == "active" -> SubUiState(
                                 VerifiedGreenSoft,
                                 VerifiedGreen,
-                                if (user.subscriptionPlan == "annuel") "Abonnement Annuel actif" else "Abonnement Mensuel actif",
-                                if (expLabel.isNotBlank()) "Valable jusqu'au $expLabel • Badge Vendeur Vérifié actif." else "Votre boutique est vérifiée et active."
-                            )
-                            "expired" -> SubUiState(
-                                FasoRedSoft,
-                                FasoRed,
-                                "Abonnement expiré",
-                                "Renouvelez votre abonnement via WhatsApp pour publier de nouveaux produits."
+                                "Premium ${user.subscriptionPlan} actif ($daysLeft j restants)",
+                                if (expLabel.isNotBlank()) "Valable jusqu'au $expLabel • Produits illimités, badge Vendeur Vérifié et priorité catalogue." else "Boutique vérifiée et prioritaire."
                             )
                             else -> SubUiState(
                                 AmberSoft,
                                 Color(0xFF92400E),
-                                "Essai gratuit 7 jours actif",
-                                if (expLabel.isNotBlank()) "Profitez de votre essai jusqu'au $expLabel pour publier vos produits." else "Profitez de votre essai gratuit pour démarrer."
+                                "Essai gratuit 7 jours actif ($daysLeft j restants)",
+                                if (expLabel.isNotBlank()) "Valable jusqu'au $expLabel • Profitez des produits illimités pendant l'essai." else "Profitez de votre essai gratuit."
                             )
                         }
 
@@ -326,6 +398,116 @@ fun AccountScreen(
                     }
                 }
 
+                // Activation Code (Voucher) Redemption Card for Merchants & Wholesalers
+                if (isSeller && !user.isSuperAdmin) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("voucher_redeem_card"),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.VpnKey, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(20.dp))
+                                    Text(
+                                        text = "Activer un code Premium",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = "Saisissez le code reçu après paiement (ex : BBK-8492-3105) pour activer immédiatement votre abonnement.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = activationCodeInput,
+                                    onValueChange = {
+                                        activationCodeInput = it.uppercase()
+                                        onClearRedeemFeedback()
+                                    },
+                                    enabled = !uiState.isRedeemingCode,
+                                    label = { Text("Saisir un code d'activation") },
+                                    placeholder = { Text("BBK-XXXX-XXXX") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("voucher_code_input"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
+                                )
+
+                                uiState.redeemError?.let { err ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = FasoRedSoft,
+                                        border = BorderStroke(1.dp, FasoRed.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = FasoRed, modifier = Modifier.size(18.dp))
+                                            Text(err, style = MaterialTheme.typography.bodySmall, color = FasoRed)
+                                        }
+                                    }
+                                }
+                                uiState.redeemMessage?.let { msg ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VerifiedGreenSoft,
+                                        border = BorderStroke(1.dp, VerifiedGreen.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Verified, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(18.dp))
+                                            Text(msg, style = MaterialTheme.typography.bodySmall, color = VerifiedGreen)
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { onRedeemCode(activationCodeInput) },
+                                    enabled = !uiState.isRedeemingCode && activationCodeInput.trim().length >= 6,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("redeem_voucher_button")
+                                ) {
+                                    if (uiState.isRedeemingCode) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Activation…", color = MaterialTheme.colorScheme.onPrimary)
+                                    } else {
+                                        Icon(Icons.Rounded.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Activer mon abonnement", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // My Shop / Listings with 2027 Views & WhatsApp Clicks Stats
                 item {
                     Card(
@@ -347,10 +529,10 @@ fun AccountScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isSeller || role == UserRole.SUPER_ADMIN) {
-                                    "${myProducts.size} produit(s) publié(s)"
-                                } else {
-                                    "${myProducts.size} / ${role.freeQuota} annonce(s) gratuite(s)"
+                                text = when {
+                                    user.isSuperAdmin || (isSeller && !isExpired) -> "${myProducts.size} produit(s) publié(s) • Illimité (Premium/Essai)"
+                                    isSeller && isExpired -> "$activeProductsCount / 3 produits actifs (Plan de Base Gratuit)"
+                                    else -> "$activeProductsCount / ${role.freeQuota} annonce(s) gratuite(s)"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -401,7 +583,7 @@ fun AccountScreen(
 
                             Button(
                                 onClick = { showAddProductSheet = true },
-                                enabled = !isExpired,
+                                enabled = !reachedFreeLimit,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -414,12 +596,19 @@ fun AccountScreen(
                                 Text("Publier un produit", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                             }
 
-                            if (isExpired) {
-                                Text(
-                                    text = "Publication suspendue : renouvelez votre abonnement ci-dessus pour ajouter un article.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = FasoRed
-                                )
+                            if (reachedFreeLimit) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = AmberSoft,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Limite atteinte (3/3 produits actifs en Plan de Base Gratuit). Activez un code Premium ci-dessus pour publier en illimité !",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF92400E),
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
                             }
 
                             if (myProducts.isNotEmpty()) {
@@ -715,6 +904,8 @@ private data class SubUiState<A, B, C, D>(val bg: A, val fg: B, val title: C, va
 @Composable
 fun AuthCard(
     isLoading: Boolean,
+    serverError: String? = null,
+    onClearError: () -> Unit = {},
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier
@@ -726,6 +917,8 @@ fun AuthCard(
     var city by remember { mutableStateOf("Ouagadougou") }
     var role by remember { mutableStateOf(UserRole.INDIVIDUAL) }
     var localError by remember { mutableStateOf<String?>(null) }
+
+    val activeError = localError ?: serverError
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -741,7 +934,7 @@ fun AuthCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = isRegister,
-                    onClick = { if (!isLoading) { isRegister = true; localError = null } },
+                    onClick = { if (!isLoading) { isRegister = true; localError = null; onClearError() } },
                     label = { Text("Inscription") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = EmeraldPrimary,
@@ -750,7 +943,7 @@ fun AuthCard(
                 )
                 FilterChip(
                     selected = !isRegister,
-                    onClick = { if (!isLoading) { isRegister = false; localError = null } },
+                    onClick = { if (!isLoading) { isRegister = false; localError = null; onClearError() } },
                     label = { Text("Connexion") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = EmeraldDeep,
@@ -762,7 +955,7 @@ fun AuthCard(
             if (isRegister) {
                 OutlinedTextField(
                     value = fullName,
-                    onValueChange = { fullName = it; localError = null },
+                    onValueChange = { fullName = it; localError = null; onClearError() },
                     enabled = !isLoading,
                     label = { Text("Nom complet ou boutique") },
                     singleLine = true,
@@ -820,7 +1013,7 @@ fun AuthCard(
 
             OutlinedTextField(
                 value = phone,
-                onValueChange = { phone = it; localError = null },
+                onValueChange = { phone = it; localError = null; onClearError() },
                 enabled = !isLoading,
                 label = { Text("Téléphone (+226...)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -831,7 +1024,7 @@ fun AuthCard(
             )
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it; localError = null },
+                onValueChange = { password = it; localError = null; onClearError() },
                 enabled = !isLoading,
                 label = { Text("Mot de passe ou code PIN (4 chiffres min)") },
                 visualTransformation = PasswordVisualTransformation(),
@@ -841,8 +1034,34 @@ fun AuthCard(
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary)
             )
 
-            localError?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = FasoRed)
+            // Prominent, full-width readable error box right ABOVE the submit button
+            activeError?.let { errMsg ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = FasoRedSoft,
+                    border = BorderStroke(1.dp, FasoRed.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_box")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = FasoRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = errMsg,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = FasoRed
+                        )
+                    }
+                }
             }
 
             if (isLoading) {
@@ -852,6 +1071,7 @@ fun AuthCard(
             Button(
                 onClick = {
                     val digitsCount = phone.count(Char::isDigit)
+                    onClearError()
                     if (isRegister) {
                         when {
                             fullName.trim().length < 2 -> localError = "Veuillez saisir votre nom complet ou boutique."

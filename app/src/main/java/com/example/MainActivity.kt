@@ -172,11 +172,13 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     }
 
     val openPublishAction: () -> Unit = {
-        if (isExpiredSeller) {
+        val current = user
+        val myActiveCount = if (current != null) uiState.products.count { it.sellerId == current.id && it.isActive } else 0
+        if (current != null && !current.isSuperAdmin && (isExpiredSeller || !isSeller) && myActiveCount >= 3) {
             currentTab = AppTab.ACCOUNT
             lastSnackIsError = true
             scope.launch {
-                snackbarHostState.showSnackbar("Abonnement expiré : renouvelez sur WhatsApp pour publier.")
+                snackbarHostState.showSnackbar("Plan de Base Gratuit limité à 3 produits actifs. Activez un code Premium !")
             }
         } else {
             vm.setPublishVisible(true)
@@ -208,6 +210,8 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                 ) { _ ->
                     GuestOnboardingShell(
                         isAuthLoading = uiState.isAuthLoading,
+                        authError = uiState.authError,
+                        onClearAuthError = vm::clearAuthError,
                         darkModeEnabled = uiState.darkModeEnabled,
                         onToggleDarkMode = vm::toggleDarkMode,
                         onLogin = vm::login,
@@ -299,6 +303,9 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 adminState = adminState,
                                 onLogin = vm::login,
                                 onRegister = vm::register,
+                                onClearAuthError = vm::clearAuthError,
+                                onRedeemCode = vm::redeemActivationCode,
+                                onClearRedeemFeedback = vm::clearRedeemFeedback,
                                 onLogout = vm::logout,
                                 onDeleteAccount = vm::deleteAccountPermanently,
                                 onCreateProduct = vm::createProductWithOptionalPhoto,

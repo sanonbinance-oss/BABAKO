@@ -22,9 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
     subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial' CHECK (
         subscription_status IN ('trial', 'active', 'expired')
     ),
-    subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial' CHECK (
-        subscription_plan IN ('trial', 'mensuel', 'annuel')
-    ),
+    subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial',
     subscription_expires_at TIMESTAMP WITH TIME ZONE,
     rfq_credits INTEGER NOT NULL DEFAULT 0 CHECK (rfq_credits >= 0),
     wallet_balance INTEGER NOT NULL DEFAULT 0 CHECK (wallet_balance >= 0),
@@ -226,8 +224,17 @@ CREATE INDEX IF NOT EXISTS idx_rfq_offers_rfq_id ON rfq_offers(rfq_id);
 CREATE INDEX IF NOT EXISTS idx_wallet_ledger_type_created ON wallet_ledger(entry_type, created_at DESC);
 
 -- Migrations idempotentes pour bases PostgreSQL Neon déjà existantes
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) NOT NULL DEFAULT 'trial';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial';
+ALTER TABLE users ALTER COLUMN subscription_plan TYPE VARCHAR(40);
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_subscription_plan_check;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rfq_credits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_balance INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
 ALTER TABLE users ALTER COLUMN city TYPE VARCHAR(120);
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '';
@@ -247,4 +254,21 @@ CREATE TABLE IF NOT EXISTS buy_requests (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_buy_requests_city_created ON buy_requests(city, created_at DESC);
+
+-- 10. Codes d'Activation Premium (Vouchers générés depuis BABAKO Admin)
+CREATE TABLE IF NOT EXISTS activation_codes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(32) UNIQUE NOT NULL,
+    plan_name VARCHAR(40) NOT NULL,
+    duration_days INTEGER NOT NULL CHECK (duration_days > 0),
+    is_used BOOLEAN NOT NULL DEFAULT FALSE,
+    used_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    used_by_phone VARCHAR(30),
+    used_by_name VARCHAR(120),
+    used_at TIMESTAMP WITH TIME ZONE,
+    created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_activation_codes_used ON activation_codes(is_used, created_at DESC);
+
 
