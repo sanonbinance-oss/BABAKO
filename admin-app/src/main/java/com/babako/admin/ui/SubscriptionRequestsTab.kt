@@ -26,6 +26,9 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.babako.admin.data.AdminSubscriptionRequestDto
+import com.babako.admin.data.ExpiringUserDto
 import com.babako.admin.ui.theme.AmberAccent
 import com.babako.admin.ui.theme.EmeraldPrimary
 import java.net.URLEncoder
@@ -110,6 +114,125 @@ fun SubscriptionRequestsTabContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+        }
+
+        // Validated revenue card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_premium_revenue_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        color = EmeraldPrimary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Payments,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(24.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Chiffre d'affaires Premium validé",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = formatFcfaAdminLong(state.stats.validatedPremiumRevenueFcfa),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = EmeraldPrimary,
+                        )
+                        val approvedCount = remember(state.subscriptionRequests) {
+                            state.subscriptionRequests.count { it.status == "approved" }
+                        }
+                        Text(
+                            text = "$approvedCount demande(s) validée(s) • ${state.stats.activeSubscriptions} abonnement(s) actif(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expiring soon (< 7 days) with WhatsApp reminder
+        if (state.stats.expiringSoonUsers.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_premium_expiring_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Expirations dans moins de 7 jours (${state.stats.expiringSoonUsers.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                        }
+                        state.stats.expiringSoonUsers.forEach { expiring ->
+                            Surface(
+                                color = AmberAccent.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = expiring.fullName.ifBlank { "Vendeur" },
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                        )
+                                        Text(
+                                            text = "${expiring.phone} • Expire dans ${expiring.daysRemaining} j",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFB45309),
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { remindExpiringVendor(context, expiring) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF16A34A))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Relancer", color = Color(0xFF16A34A), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -400,4 +523,28 @@ private data class TripleStatus(
 
 private fun formatFcfaAdmin(amount: Int): String {
     return "${NumberFormat.getNumberInstance(Locale.FRANCE).format(amount)} FCFA"
+}
+
+private fun formatFcfaAdminLong(amount: Long): String {
+    return "${NumberFormat.getNumberInstance(Locale.FRANCE).format(amount)} FCFA"
+}
+
+private fun remindExpiringVendor(context: android.content.Context, user: ExpiringUserDto) {
+    val message = "Bonjour ${user.fullName}, votre abonnement Premium BABAKO expire dans ${user.daysRemaining} jour(s). Renouvelez maintenant pour conserver votre badge Vendeur Vérifié et vos avantages !"
+    val digits = user.phone.filter { it.isDigit() }
+    val normalized = if (digits.length == 8) "226$digits" else digits
+    try {
+        if (normalized.length >= 10) {
+            val url = "https://wa.me/$normalized?text=${URLEncoder.encode(message, "UTF-8")}"
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } else {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Relancer sur WhatsApp"))
+        }
+    } catch (_: Exception) {
+        Toast.makeText(context, "WhatsApp introuvable sur cet appareil.", Toast.LENGTH_SHORT).show()
+    }
 }

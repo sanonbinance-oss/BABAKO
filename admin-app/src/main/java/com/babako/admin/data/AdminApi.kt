@@ -87,11 +87,19 @@ data class CategoryStatDto(
 data class AdminStatsDto(
     @param:Json(name = "total_revenue_fcfa") val totalRevenueFcfa: Long = 0L,
     @param:Json(name = "estimated_revenue_fcfa") val estimatedRevenueFcfa: Long = 0L,
+    @param:Json(name = "validated_premium_revenue_fcfa") val validatedPremiumRevenueFcfa: Long = 0L,
     @param:Json(name = "total_users") val totalUsers: Int = 0,
+    @param:Json(name = "new_users_week") val newUsersWeek: Int = 0,
+    @param:Json(name = "inactive_users_30d") val inactiveUsers30d: Int = 0,
+    @param:Json(name = "banned_users") val bannedUsers: Int = 0,
     @param:Json(name = "active_subscriptions") val activeSubscriptions: Int = 0,
     @param:Json(name = "trial_subscriptions") val trialSubscriptions: Int = 0,
     @param:Json(name = "expired_subscriptions") val expiredSubscriptions: Int = 0,
     @param:Json(name = "active_products") val activeProducts: Int = 0,
+    @param:Json(name = "out_of_stock_products") val outOfStockProducts: Int = 0,
+    @param:Json(name = "no_photo_products") val noPhotoProducts: Int = 0,
+    @param:Json(name = "total_views") val totalViews: Long = 0L,
+    @param:Json(name = "total_whatsapp_clicks") val totalWhatsappClicks: Long = 0L,
     @param:Json(name = "total_orders") val totalOrders: Int = 0,
     @param:Json(name = "total_reviews") val totalReviews: Int = 0,
     @param:Json(name = "open_disputes") val openDisputes: Int = 0,
@@ -108,12 +116,19 @@ data class AdminUserDto(
     @param:Json(name = "city") val city: String = "",
     @param:Json(name = "role") val role: String = "",
     @param:Json(name = "is_verified") val isVerified: Boolean = false,
+    @param:Json(name = "is_premium") val isPremium: Boolean = false,
+    @param:Json(name = "is_active") val isActive: Boolean = true,
+    @param:Json(name = "ban_reason") val banReason: String? = null,
+    @param:Json(name = "last_active_at") val lastActiveAt: String? = null,
+    @param:Json(name = "inactive_days") val inactiveDays: Int = 0,
     @param:Json(name = "subscription_tier") val subscriptionTier: String = "free",
     @param:Json(name = "subscription_status") val subscriptionStatus: String = "trial",
     @param:Json(name = "subscription_plan") val subscriptionPlan: String = "trial",
     @param:Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
     @param:Json(name = "days_remaining") val daysRemaining: Int = 0,
     @param:Json(name = "products_count") val productsCount: Int = 0,
+    @param:Json(name = "total_views") val totalViews: Int = 0,
+    @param:Json(name = "total_whatsapp_clicks") val totalWhatsappClicks: Int = 0,
     @param:Json(name = "avg_rating") val avgRating: Double = 0.0,
     @param:Json(name = "review_count") val reviewCount: Int = 0,
     @param:Json(name = "created_at") val createdAt: String? = null,
@@ -181,12 +196,31 @@ data class AdminProductDto(
     @param:Json(name = "id") val id: String = "",
     @param:Json(name = "title") val title: String = "",
     @param:Json(name = "price_unit") val priceUnit: Long = 0L,
+    @param:Json(name = "stock_qty") val stockQty: Int = 0,
     @param:Json(name = "city") val city: String = "",
     @param:Json(name = "category") val category: String = "",
     @param:Json(name = "is_active") val isActive: Boolean = true,
+    @param:Json(name = "has_image") val hasImage: Boolean = true,
+    @param:Json(name = "image_url") val imageUrl: String = "",
+    @param:Json(name = "views_count") val viewsCount: Int = 0,
+    @param:Json(name = "whatsapp_clicks") val whatsappClicks: Int = 0,
     @param:Json(name = "seller_name") val sellerName: String = "",
     @param:Json(name = "seller_phone") val sellerPhone: String = "",
     @param:Json(name = "seller_verified") val sellerVerified: Boolean = false,
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class UpdateUserStatusRequestDto(
+    @param:Json(name = "is_active") val isActive: Boolean,
+    @param:Json(name = "ban_reason") val banReason: String = "",
+)
+
+data class AdminLogDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "action") val action: String = "",
+    @param:Json(name = "target_type") val targetType: String = "",
+    @param:Json(name = "target_id") val targetId: String = "",
+    @param:Json(name = "details") val details: String = "",
     @param:Json(name = "created_at") val createdAt: String? = null,
 )
 
@@ -289,4 +323,16 @@ interface AdminApi {
 
     @PUT("admin/subscriptions/requests/{id}/reject")
     suspend fun rejectSubscriptionRequest(@Path("id") id: String): ReviewSubscriptionRequestResponseDto
+
+    @PUT("admin/users/{id}/status")
+    suspend fun updateUserStatus(
+        @Path("id") userId: String,
+        @Body body: UpdateUserStatusRequestDto,
+    ): MessageResponseDto
+
+    @DELETE("admin/users/{id}")
+    suspend fun deleteUser(@Path("id") userId: String): MessageResponseDto
+
+    @GET("admin/logs")
+    suspend fun getLogs(): List<AdminLogDto>
 }

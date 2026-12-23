@@ -11,6 +11,29 @@ function phoneLast8(raw: string): string {
   return normalizePhone(raw).replace(/\D/g, '').slice(-8);
 }
 
+// Helper : enregistre chaque action sensible dans admin_logs sans bloquer l'action principale
+async function logAdminAction(
+  action: string,
+  targetType: string,
+  targetId: string,
+  details: string
+): Promise<void> {
+  try {
+    await pool.query(
+      `INSERT INTO admin_logs (action, target_type, target_id, details)
+       VALUES ($1, $2, $3, $4)`,
+      [
+        String(action).slice(0, 80),
+        String(targetType).slice(0, 40),
+        String(targetId || '').slice(0, 120),
+        String(details || '').slice(0, 500),
+      ]
+    );
+  } catch (err) {
+    console.warn('logAdminAction ignored:', err);
+  }
+}
+
 // 1. Vérifie s'il existe déjà au moins un administrateur dans la table dédiée `admins`
 adminRouter.get('/exists', async (_req: Request, res: Response) => {
   try {
@@ -228,14 +251,22 @@ adminRouter.post('/add-admin', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Liste complète des utilisateurs inscrits (avec statut d'abonnement & nombre de produits)
-adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
+// Liste complète des utilisateurs inscrits (filtrage, recherche, activité & stats produits)
+adminRouter.get('/users', async (req: AuthRequest, res: Response) => {
+  const filter = String(req.query?.filter || 'all').trim().toLowerCase();
+  const search = String(req.query?.search || '').trim().toLowerCase();
   try {
     const result = await pool.query(
       `SELECT u.id, u.full_name, u.phone, u.city, u.role, u.is_verified,
+              COALESCE(u.is_premium, FALSE) AS is_premium,
+              COALESCE(u.is_active, TRUE) AS is_active,
+              u.ban_reason,
+              COALESCE(u.last_active_at, u.created_at) AS last_active_at,
               u.subscription_tier, u.subscription_status, u.subscription_plan,
               u.subscription_expires_at, u.rfq_credits, u.wallet_balance, u.created_at,
               COUNT(DISTINCT p.id)::int AS products_count,
+              COALESCE(SUM(p.views_count), 0)::int AS total_views,
+              COALESCE(SUM(p.whatsapp_clicks), 0)::int AS total_whatsapp_clicks,
               COALESCE(vr.avg_rating, 0)::float AS avg_rating,
               COALESCE(vr.review_count, 0)::int AS review_count
        FROM users u
@@ -249,7 +280,8 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
        ORDER BY u.created_at DESC`
     );
     const now = Date.now();
-    const rows = result.rows.map((u) => {
+    const thirtyDaysMs = 30 * 86_400_000;
+    let rows = result.rows.map((u) => {
       const expiresAt = u.subscription_expires_at ? new Date(String(u.subscription_expires_at)) : null;
       const validExpiry = expiresAt !== null && !Number.isNaN(expiresAt.getTime());
       const msLeft = validExpiry ? expiresAt!.getTime() - now : 0;
@@ -257,23 +289,169 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
       const isSeller = u.role === 'merchant' || u.role === 'wholesaler';
       const expiredByDate = isSeller && validExpiry && msLeft <= 0;
       const effectiveStatus = expiredByDate ? 'expired' : (u.subscription_status || 'trial');
-      const isVerifiedActive = u.role === 'super_admin' || (effectiveStatus === 'active' && !expiredByDate && Boolean(u.is_verified));
+      const isPremiumActive = u.role === 'super_admin' || (effectiveStatus === 'active' && !expiredByDate);
+      const isVerifiedActive = u.role === 'super_admin' || (isPremiumActive && Boolean(u.is_verified));
+      const lastActiveMs = u.last_active_at ? new Date(String(u.last_active_at)).getTime() : 0;
+      const inactiveDays = lastActiveMs > 0 ? Math.max(0, Math.floor((now - lastActiveMs) / 86_400_000)) : 0;
       return {
         ...u,
         is_verified: isVerifiedActive,
+        is_premium: isPremiumActive,
+        is_active: u.is_active !== false,
+        ban_reason: u.ban_reason || null,
         subscription_status: effectiveStatus,
         subscription_plan: u.subscription_plan || 'trial',
-        subscription_tier: effectiveStatus === 'active' && !expiredByDate ? 'pro' : 'free',
+        subscription_tier: isPremiumActive ? 'pro' : 'free',
         days_remaining: daysRemaining,
+        inactive_days: inactiveDays,
         products_count: Number(u.products_count || 0),
+        total_views: Number(u.total_views || 0),
+        total_whatsapp_clicks: Number(u.total_whatsapp_clicks || 0),
         avg_rating: Number(u.avg_rating || 0),
         review_count: Number(u.review_count || 0),
       };
     });
+
+    if (search) {
+      rows = rows.filter((u) =>
+        String(u.id || '').toLowerCase().includes(search) ||
+        String(u.full_name || '').toLowerCase().includes(search) ||
+        String(u.phone || '').toLowerCase().includes(search) ||
+        String(u.city || '').toLowerCase().includes(search)
+      );
+    }
+
+    switch (filter) {
+      case 'active':
+        rows = rows.filter((u) => u.is_active !== false);
+        break;
+      case 'inactive_30d':
+        rows = rows.filter((u) => {
+          const t = u.last_active_at ? new Date(String(u.last_active_at)).getTime() : 0;
+          return t > 0 && now - t >= thirtyDaysMs;
+        });
+        break;
+      case 'banned':
+        rows = rows.filter((u) => u.is_active === false);
+        break;
+      case 'premium':
+        rows = rows.filter((u) => u.is_premium === true);
+        break;
+      default:
+        break;
+    }
+
     res.json(rows);
   } catch (err) {
     console.error('Admin users error:', err);
     res.status(500).json({ error: 'Erreur chargement des utilisateurs.' });
+  }
+});
+
+// Suspendre ou réactiver un compte utilisateur
+adminRouter.put('/users/:id/status', async (req: AuthRequest, res: Response) => {
+  const userId = String(req.params.id || '').trim();
+  const isActive = Boolean(req.body?.is_active);
+  const banReason = String(req.body?.ban_reason ?? req.body?.reason ?? '').trim().slice(0, 300);
+
+  if (!userId) {
+    res.status(400).json({ error: 'Identifiant utilisateur requis.' });
+    return;
+  }
+
+  try {
+    const check = await pool.query(`SELECT id, full_name, phone, role FROM users WHERE id = $1`, [userId]);
+    if (check.rows.length === 0) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+    const target = check.rows[0];
+    if (target.role === 'super_admin') {
+      res.status(403).json({ error: 'Impossible de suspendre un compte Super-Admin.' });
+      return;
+    }
+
+    const updated = await pool.query(
+      `UPDATE users
+       SET is_active = $1,
+           ban_reason = $2,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $3
+       RETURNING id, full_name, phone, is_active, ban_reason`,
+      [isActive, isActive ? null : (banReason || 'Non-respect des conditions BABAKO'), userId]
+    );
+
+    if (!isActive) {
+      // Masque automatiquement ses produits tant que le compte est suspendu
+      await pool.query(`UPDATE products SET is_active = FALSE WHERE seller_id = $1`, [userId]).catch(() => undefined);
+    }
+
+    await logAdminAction(
+      isActive ? 'user_reactivated' : 'user_suspended',
+      'user',
+      userId,
+      isActive
+        ? `Compte réactivé : ${target.full_name} (${target.phone})`
+        : `Compte suspendu : ${target.full_name} (${target.phone})${banReason ? ` · Motif : ${banReason}` : ''}`
+    );
+
+    res.json({
+      message: isActive ? 'Compte réactivé avec succès.' : 'Compte suspendu et produits masqués.',
+      user: updated.rows[0],
+    });
+  } catch (err) {
+    console.error('PUT /api/admin/users/:id/status error:', err);
+    res.status(500).json({ error: 'Erreur mise à jour du statut du compte.' });
+  }
+});
+
+// Suppression définitive d'un utilisateur et de ses produits associés
+adminRouter.delete('/users/:id', async (req: AuthRequest, res: Response) => {
+  const userId = String(req.params.id || '').trim();
+  if (!userId) {
+    res.status(400).json({ error: 'Identifiant utilisateur requis.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const check = await client.query(`SELECT id, full_name, phone, role FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+    if (check.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+    const target = check.rows[0];
+    if (target.role === 'super_admin') {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Impossible de supprimer un compte Super-Admin.' });
+      return;
+    }
+
+    const delProducts = await client.query(`DELETE FROM products WHERE seller_id = $1 RETURNING id`, [userId]);
+    await client.query(`DELETE FROM buy_requests WHERE user_id = $1`, [userId]).catch(() => undefined);
+    await client.query(`DELETE FROM subscription_requests WHERE user_id = $1`, [userId]).catch(() => undefined);
+    await client.query(`DELETE FROM vendor_reviews WHERE vendor_id = $1 OR reviewer_id = $1`, [userId]).catch(() => undefined);
+    await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
+    await client.query('COMMIT');
+
+    await logAdminAction(
+      'user_deleted',
+      'user',
+      userId,
+      `Compte supprimé définitivement : ${target.full_name} (${target.phone}) · ${delProducts.rowCount || 0} produit(s) retiré(s)`
+    );
+
+    res.json({
+      message: `Compte de ${target.full_name} supprimé définitivement (${delProducts.rowCount || 0} produit(s) nettoyé(s)).`,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('DELETE /api/admin/users/:id error:', err);
+    res.status(500).json({ error: 'Impossible de supprimer ce compte (lié à des commandes existantes).' });
+  } finally {
+    client.release();
   }
 });
 
@@ -344,7 +522,14 @@ adminRouter.patch('/users/:userId/subscription', async (req: AuthRequest, res: R
       res.status(404).json({ error: 'Utilisateur introuvable.' });
       return;
     }
-    res.json({ message, user: result.rows[0] });
+    const uRow = result.rows[0];
+    await logAdminAction(
+      'subscription_updated',
+      'user',
+      String(userId),
+      `${uRow.full_name} (${uRow.phone}) → ${action} (${message})`
+    );
+    res.json({ message, user: uRow });
   } catch (err) {
     console.error('Admin subscription update error:', err);
     res.status(500).json({ error: 'Erreur lors de la mise à jour de l’abonnement.' });
@@ -449,7 +634,10 @@ adminRouter.delete('/codes/:id', async (req: AuthRequest, res: Response) => {
 adminRouter.get('/products', async (_req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT p.*, u.full_name AS seller_name, u.phone AS seller_phone,
+      `SELECT p.id, p.title, p.category, p.unit_price, p.stock_qty, p.is_active,
+              p.image_url, COALESCE(p.views_count, 0)::int AS views_count,
+              COALESCE(p.whatsapp_clicks, 0)::int AS whatsapp_clicks, p.created_at,
+              u.full_name AS seller_name, u.phone AS seller_phone,
               u.city AS seller_city, u.is_verified AS seller_verified,
               COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
        FROM products p
@@ -457,9 +645,22 @@ adminRouter.get('/products', async (_req: AuthRequest, res: Response) => {
        ORDER BY p.created_at DESC`
     );
     res.json(result.rows.map((row) => ({
-      ...row,
+      id: row.id,
+      title: row.title,
+      category: row.category || '',
+      price_unit: Number(row.unit_price || 0),
+      stock_qty: Number(row.stock_qty || 0),
+      city: row.seller_city || '',
+      is_active: row.is_active !== false,
+      has_image: Boolean(row.image_url && String(row.image_url).trim().length > 10),
       image_url: row.image_url || '',
       imageUrl: row.image_url || '',
+      views_count: Number(row.views_count || 0),
+      whatsapp_clicks: Number(row.whatsapp_clicks || 0),
+      seller_name: row.seller_name || '',
+      seller_phone: row.seller_phone || '',
+      seller_verified: Boolean(row.seller_verified),
+      created_at: row.created_at,
     })));
   } catch (err) {
     console.error('Admin products error:', err);
@@ -480,6 +681,12 @@ adminRouter.patch('/products/:productId', async (req: AuthRequest, res: Response
       res.status(404).json({ error: 'Produit introuvable.' });
       return;
     }
+    await logAdminAction(
+      isActive ? 'product_restored' : 'product_hidden',
+      'product',
+      String(productId),
+      `${isActive ? 'Produit réaffiché' : 'Produit masqué'} : ${result.rows[0].title}`
+    );
     res.json({
       message: isActive ? 'Produit réactivé dans le catalogue.' : 'Produit masqué du catalogue.',
       product: result.rows[0],
@@ -493,16 +700,18 @@ adminRouter.patch('/products/:productId', async (req: AuthRequest, res: Response
 // Supprimer définitivement un produit
 adminRouter.delete('/products/:productId', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await pool.query(`DELETE FROM products WHERE id = $1 RETURNING id`, [req.params.productId]);
+    const result = await pool.query(`DELETE FROM products WHERE id = $1 RETURNING id, title`, [req.params.productId]);
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Produit introuvable.' });
       return;
     }
+    await logAdminAction('product_deleted', 'product', String(req.params.productId), `Produit supprimé : ${result.rows[0].title}`);
     res.json({ message: 'Produit supprimé.' });
   } catch (err: unknown) {
     const pgErr = err as { code?: string };
     if (pgErr.code === '23503') {
       await pool.query(`UPDATE products SET is_active = FALSE WHERE id = $1`, [req.params.productId]);
+      await logAdminAction('product_hidden', 'product', String(req.params.productId), 'Produit lié à une commande : masqué automatiquement');
       res.json({ message: 'Produit lié à une commande : il a été masqué du catalogue.' });
       return;
     }
@@ -667,6 +876,9 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       ),
       pool.query(
         `SELECT COUNT(*)::int AS total_users,
+                COUNT(*) FILTER (WHERE created_at >= CURRENT_TIMESTAMP - INTERVAL '7 days')::int AS new_users_week,
+                COUNT(*) FILTER (WHERE COALESCE(last_active_at, created_at) < CURRENT_TIMESTAMP - INTERVAL '30 days')::int AS inactive_users_30d,
+                COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = FALSE)::int AS banned_users,
                 COUNT(*) FILTER (WHERE role = 'wholesaler' AND is_verified = FALSE)::int AS pending_wholesalers,
                 COUNT(*) FILTER (WHERE subscription_tier = 'pro' OR subscription_status = 'active')::int AS pro_users,
                 COUNT(*) FILTER (WHERE role IN ('merchant','wholesaler') AND subscription_status = 'active' AND (subscription_expires_at IS NULL OR subscription_expires_at > CURRENT_TIMESTAMP))::int AS active_subscriptions,
@@ -680,7 +892,14 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
          FROM orders`
       ),
       pool.query(`SELECT COUNT(*)::int AS open_disputes FROM orders WHERE escrow_status = 'disputed'`),
-      pool.query(`SELECT COUNT(*)::int AS active_products FROM products WHERE is_active = TRUE`),
+      pool.query(
+        `SELECT COUNT(*) FILTER (WHERE is_active = TRUE)::int AS active_products,
+                COUNT(*) FILTER (WHERE stock_qty <= 0)::int AS out_of_stock_products,
+                COUNT(*) FILTER (WHERE image_url IS NULL OR TRIM(image_url) = '')::int AS no_photo_products,
+                COALESCE(SUM(views_count), 0)::bigint AS total_views,
+                COALESCE(SUM(whatsapp_clicks), 0)::bigint AS total_whatsapp_clicks
+         FROM products`
+      ),
       pool.query(
         `SELECT COALESCE(SUM(
            CASE
@@ -699,7 +918,7 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
            AND subscription_status IN ('active', 'trial')
            AND subscription_expires_at IS NOT NULL
            AND subscription_expires_at > CURRENT_TIMESTAMP
-           AND subscription_expires_at <= CURRENT_TIMESTAMP + INTERVAL '3 days'
+           AND subscription_expires_at <= CURRENT_TIMESTAMP + INTERVAL '7 days'
          ORDER BY subscription_expires_at ASC
          LIMIT 50`
       ),
@@ -725,12 +944,12 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
                 COALESCE(SUM(whatsapp_clicks), 0)::int AS total_whatsapp_clicks
          FROM products
          GROUP BY category
-         ORDER BY COALESCE(SUM(views_count), 0) DESC, COALESCE(SUM(whatsapp_clicks), 0) DESC`
+         ORDER BY COALESCE(SUM(whatsapp_clicks), 0) DESC, COALESCE(SUM(views_count), 0) DESC`
       ),
       pool.query(
-        `SELECT COUNT(*)::int AS pending_subscription_requests
-         FROM subscription_requests
-         WHERE status = 'pending'`
+        `SELECT COUNT(*)::int AS pending_subscription_requests,
+                COALESCE(SUM(amount_fcfa) FILTER (WHERE status = 'approved'), 0)::bigint AS approved_requests_revenue_fcfa
+         FROM subscription_requests`
       ),
     ]);
 
@@ -741,6 +960,8 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       Number(r.boosts_fcfa) +
       Number(r.rfq_credits_fcfa);
     const voucherRevenue = Number(voucherRevRes.rows[0]?.voucher_revenue_fcfa || 0);
+    const approvedRequestsRev = Number(pendingSubReqRes.rows[0]?.approved_requests_revenue_fcfa || 0);
+    const validatedPremiumRevenue = Math.max(Number(r.subscriptions_fcfa) + voucherRevenue, approvedRequestsRev + voucherRevenue);
     const activeSubs = Number(usersRes.rows[0].active_subscriptions || 0);
     const estimatedRevenue = Math.max(ledgerRevenue + voucherRevenue, activeSubs * 1500);
     const now = Date.now();
@@ -762,17 +983,25 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
     res.json({
       total_revenue_fcfa: ledgerRevenue,
       estimated_revenue_fcfa: estimatedRevenue,
+      validated_premium_revenue_fcfa: validatedPremiumRevenue,
       commissions_fcfa: Number(r.commissions_fcfa),
       subscriptions_fcfa: Number(r.subscriptions_fcfa),
       boosts_fcfa: Number(r.boosts_fcfa),
       rfq_credits_fcfa: Number(r.rfq_credits_fcfa),
       total_users: usersRes.rows[0].total_users,
+      new_users_week: Number(usersRes.rows[0].new_users_week || 0),
+      inactive_users_30d: Number(usersRes.rows[0].inactive_users_30d || 0),
+      banned_users: Number(usersRes.rows[0].banned_users || 0),
       pending_wholesalers: usersRes.rows[0].pending_wholesalers,
       pro_users: usersRes.rows[0].pro_users,
       active_subscriptions: activeSubs,
       trial_subscriptions: usersRes.rows[0].trial_subscriptions,
       expired_subscriptions: usersRes.rows[0].expired_subscriptions,
-      active_products: productsRes.rows[0].active_products,
+      active_products: Number(productsRes.rows[0].active_products || 0),
+      out_of_stock_products: Number(productsRes.rows[0].out_of_stock_products || 0),
+      no_photo_products: Number(productsRes.rows[0].no_photo_products || 0),
+      total_views: Number(productsRes.rows[0].total_views || 0),
+      total_whatsapp_clicks: Number(productsRes.rows[0].total_whatsapp_clicks || 0),
       total_orders: ordersRes.rows[0].total_orders,
       total_reviews: Number(reviewsCountRes.rows[0]?.total_reviews || 0),
       escrow_held_fcfa: Number(ordersRes.rows[0].escrow_held_fcfa),
@@ -992,6 +1221,12 @@ adminRouter.put('/subscriptions/requests/:id/approve', async (req: AuthRequest, 
     );
 
     await client.query('COMMIT');
+    await logAdminAction(
+      'subscription_approved',
+      'subscription_request',
+      requestId,
+      `Premium ${planLabel} validé pour ${subReq.user_name} (${subReq.user_phone}) · ${subReq.amount_fcfa} FCFA via ${subReq.payment_method}`
+    );
     res.json({
       message: `Abonnement ${planLabel} validé et activé (+${durationDays} j) !`,
       request: updatedReq.rows[0],
@@ -1024,12 +1259,37 @@ adminRouter.put('/subscriptions/requests/:id/reject', async (req: AuthRequest, r
       res.status(404).json({ error: 'Demande introuvable ou déjà traitée.' });
       return;
     }
+    const r = result.rows[0];
+    await logAdminAction(
+      'subscription_rejected',
+      'subscription_request',
+      requestId,
+      `Demande refusée : ${r.user_name} (${r.user_phone}) · ${r.plan_name}`
+    );
     res.json({
       message: 'Demande d’abonnement refusée.',
-      request: result.rows[0],
+      request: r,
     });
   } catch (err) {
     console.error('PUT /api/admin/subscriptions/requests/:id/reject error:', err);
     res.status(500).json({ error: 'Erreur lors du refus de la demande.' });
+  }
+});
+
+// ====================================================================
+// JOURNAL D'AUDIT SUPER-ADMIN (admin_logs)
+// ====================================================================
+adminRouter.get('/logs', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, action, target_type, target_id, details, created_at
+       FROM admin_logs
+       ORDER BY created_at DESC
+       LIMIT 150`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /api/admin/logs error:', err);
+    res.status(500).json({ error: 'Erreur chargement du journal d’audit.' });
   }
 });

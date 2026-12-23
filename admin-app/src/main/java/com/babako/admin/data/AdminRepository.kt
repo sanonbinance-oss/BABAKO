@@ -235,6 +235,18 @@ class AdminRepository(private val context: Context) {
         api.rejectSubscriptionRequest(id).message
     }
 
+    suspend fun updateUserStatus(userId: String, isActive: Boolean, banReason: String): Result<String> = safeCall {
+        api.updateUserStatus(userId, UpdateUserStatusRequestDto(isActive = isActive, banReason = banReason.trim())).message
+    }
+
+    suspend fun deleteUser(userId: String): Result<String> = safeCall {
+        api.deleteUser(userId).message
+    }
+
+    suspend fun fetchLogs(): Result<List<AdminLogDto>> = safeCall {
+        api.getLogs()
+    }
+
     private fun normalizePhone(raw: String): String {
         val digits = raw.filter { it.isDigit() }
         return when {

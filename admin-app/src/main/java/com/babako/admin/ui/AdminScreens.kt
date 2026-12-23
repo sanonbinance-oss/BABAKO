@@ -37,17 +37,23 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.ImageNotSupported
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -104,6 +110,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.babako.admin.data.ActivationCodeDto
 import com.babako.admin.data.AdminProductDto
 import com.babako.admin.data.AdminReviewDto
@@ -407,6 +415,8 @@ fun AdminMainScaffold(
     onGenerateCode: () -> Unit,
     onDeleteCode: (String) -> Unit,
     onUpdateSubscription: (String, String) -> Unit,
+    onUpdateUserStatus: (userId: String, isActive: Boolean, banReason: String) -> Unit,
+    onDeleteUser: (userId: String) -> Unit,
     onToggleProduct: (AdminProductDto) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onDeleteReview: (String) -> Unit,
@@ -419,7 +429,22 @@ fun AdminMainScaffold(
 ) {
     val context = LocalContext.current
     var currentTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var showLogsDialog by rememberSaveable { mutableStateOf(false) }
     val currentTab = AdminTab.entries[currentTabIndex]
+
+    if (showLogsDialog) {
+        Dialog(
+            onDismissRequest = { showLogsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            AdminLogsScreen(
+                logs = state.logs,
+                isLoading = state.isLoadingData,
+                onRefresh = onRefresh,
+                onDismiss = { showLogsDialog = false },
+            )
+        }
+    }
 
     LaunchedEffect(state.feedbackMessage, state.errorMessage) {
         state.feedbackMessage?.let {
@@ -450,6 +475,9 @@ fun AdminMainScaffold(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showLogsDialog = true }, modifier = Modifier.testTag("admin_open_logs_top_button")) {
+                        Icon(Icons.Rounded.History, contentDescription = "Historique et journal")
+                    }
                     IconButton(onClick = onRefresh, modifier = Modifier.testTag("admin_refresh_button")) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser")
                     }
@@ -516,6 +544,7 @@ fun AdminMainScaffold(
                     onPublishAnnouncement = onPublishAnnouncement,
                     onDeactivateAnnouncement = onDeactivateAnnouncement,
                     onAddAdmin = onAddAdmin,
+                    onOpenLogs = { showLogsDialog = true },
                 )
                 AdminTab.REQUESTS -> SubscriptionRequestsTabContent(
                     state = state,
@@ -531,6 +560,8 @@ fun AdminMainScaffold(
                 AdminTab.USERS -> UsersTabContent(
                     state = state,
                     onUpdateSubscription = onUpdateSubscription,
+                    onUpdateUserStatus = onUpdateUserStatus,
+                    onDeleteUser = onDeleteUser,
                     onDeleteReview = onDeleteReview,
                 )
                 AdminTab.PRODUCTS -> ProductsTabContent(
@@ -549,6 +580,7 @@ private fun DashboardTabContent(
     onPublishAnnouncement: (String) -> Unit,
     onDeactivateAnnouncement: (String) -> Unit,
     onAddAdmin: (name: String, phone: String, password: String, currentPassword: String) -> Unit,
+    onOpenLogs: () -> Unit,
 ) {
     val context = LocalContext.current
     val nf = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
@@ -641,14 +673,16 @@ private fun DashboardTabContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DashboardStatCard(
-                    label = "Utilisateurs totaux",
+                    label = "Utilisateurs inscrits",
                     value = "${state.stats.totalUsers}",
+                    subtitle = "+${state.stats.newUsersWeek} cette sem. • ${state.stats.inactiveUsers30d} inactifs +30j",
                     accent = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 DashboardStatCard(
-                    label = "Premium actifs",
-                    value = "${state.stats.activeSubscriptions}",
+                    label = "Produits en ligne",
+                    value = "${state.stats.activeProducts}",
+                    subtitle = "${state.stats.outOfStockProducts} rupture • ${state.stats.noPhotoProducts} sans photo",
                     accent = EmeraldPrimary,
                     modifier = Modifier.weight(1f),
                 )
@@ -660,15 +694,17 @@ private fun DashboardTabContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DashboardStatCard(
-                    label = "Revenus estimés",
-                    value = "${nf.format(state.stats.estimatedRevenueFcfa)} FCFA",
-                    accent = AmberAccent,
+                    label = "Vues & Clics WhatsApp",
+                    value = "${nf.format(state.stats.totalViews)} vues",
+                    subtitle = "${nf.format(state.stats.totalWhatsappClicks)} clics WhatsApp",
+                    accent = Color(0xFF2563EB),
                     modifier = Modifier.weight(1f),
                 )
                 DashboardStatCard(
-                    label = "Avis clients",
-                    value = "${state.stats.totalReviews}",
-                    accent = Color(0xFFD97706),
+                    label = "Revenus Premium validés",
+                    value = "${nf.format(state.stats.validatedPremiumRevenueFcfa)} FCFA",
+                    subtitle = "${state.stats.activeSubscriptions} Premium • ${state.stats.bannedUsers} suspendu(s)",
+                    accent = AmberAccent,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -889,7 +925,7 @@ private fun DashboardTabContent(
             }
         }
 
-        // Expiring soon (< 3 days) list with WhatsApp reminder
+        // Expiring soon (< 7 days) list with WhatsApp reminder
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -898,7 +934,7 @@ private fun DashboardTabContent(
             ) {
                 Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberAccent)
                 Text(
-                    text = "Expirations proches (< 3 jours) · ${state.stats.expiringSoonUsers.size}",
+                    text = "Expirations proches (< 7 jours) · ${state.stats.expiringSoonUsers.size}",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -911,7 +947,7 @@ private fun DashboardTabContent(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
                     Text(
-                        text = "Aucun vendeur n'expire dans les 3 prochains jours.",
+                        text = "Aucun vendeur n'expire dans les 7 prochains jours.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -926,6 +962,55 @@ private fun DashboardTabContent(
                 )
             }
         }
+
+        item {
+            Card(
+                onClick = onOpenLogs,
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_admin_logs_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(10.dp).size(22.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Historique & Journal d'audit",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = "${state.logs.size} action(s) sensible(s) tracée(s) (suspensions, suppressions, Premium)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Voir",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
         item {
             OutlinedButton(
                 onClick = { showAddAdminDialog = true },
@@ -950,6 +1035,7 @@ private fun DashboardStatCard(
     value: String,
     accent: Color,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
 ) {
     Card(
         modifier = modifier,
@@ -962,14 +1048,25 @@ private fun DashboardStatCard(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -1028,8 +1125,8 @@ private fun KpiStrip(state: AdminUiState) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         KpiPill("Actifs", "${state.stats.activeSubscriptions}", EmeraldPrimary)
-        KpiPill("Essais", "${state.stats.trialSubscriptions}", AmberAccent)
-        KpiPill("Expirés", "${state.stats.expiredSubscriptions}", MaterialTheme.colorScheme.error)
+        KpiPill("Inactifs +30j", "${state.stats.inactiveUsers30d}", AmberAccent)
+        KpiPill("Suspendus", "${state.stats.bannedUsers}", MaterialTheme.colorScheme.error)
         KpiPill("Codes dispo", "$availableCodes", EmeraldPrimary)
         KpiPill("Produits", "${state.stats.activeProducts}", MaterialTheme.colorScheme.primary)
     }
@@ -1376,19 +1473,173 @@ private fun VoucherCodeRow(
 private fun UsersTabContent(
     state: AdminUiState,
     onUpdateSubscription: (String, String) -> Unit,
+    onUpdateUserStatus: (userId: String, isActive: Boolean, banReason: String) -> Unit,
+    onDeleteUser: (userId: String) -> Unit,
     onDeleteReview: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
     var reviewToDelete by remember { mutableStateOf<AdminReviewDto?>(null) }
+    var userToSuspend by remember { mutableStateOf<AdminUserDto?>(null) }
+    var banReasonDraft by remember { mutableStateOf("") }
+    var userToReactivate by remember { mutableStateOf<AdminUserDto?>(null) }
+    var userToDelete by remember { mutableStateOf<AdminUserDto?>(null) }
+    var pendingSubAction by remember { mutableStateOf<Pair<AdminUserDto, String>?>(null) }
 
-    val filtered = remember(state.users, query) {
+    val counts = remember(state.users) {
+        val active = state.users.count { it.isActive }
+        val inactive30d = state.users.count { it.isActive && it.inactiveDays >= 30 }
+        val premium = state.users.count { it.isPremium || (it.subscriptionStatus == "active" && it.daysRemaining > 0) }
+        val banned = state.users.count { !it.isActive }
+        listOf(active, inactive30d, premium, banned)
+    }
+
+    val filtered = remember(state.users, query, filter) {
+        val byFilter = when (filter) {
+            "active" -> state.users.filter { it.isActive }
+            "inactive_30d" -> state.users.filter { it.isActive && it.inactiveDays >= 30 }
+            "premium" -> state.users.filter { it.isPremium || (it.subscriptionStatus == "active" && it.daysRemaining > 0) }
+            "banned" -> state.users.filter { !it.isActive }
+            else -> state.users
+        }
         val q = query.trim().lowercase()
-        if (q.isBlank()) state.users
-        else state.users.filter {
+        if (q.isBlank()) byFilter
+        else byFilter.filter {
             it.fullName.lowercase().contains(q) ||
                 it.phone.lowercase().contains(q) ||
-                it.city.lowercase().contains(q)
+                it.city.lowercase().contains(q) ||
+                it.id.lowercase().contains(q)
         }
+    }
+
+    // Confirm suspend user dialog with ban reason
+    userToSuspend?.let { target ->
+        AlertDialog(
+            onDismissRequest = { userToSuspend = null; banReasonDraft = "" },
+            title = { Text("Suspendre ${target.fullName.ifBlank { "ce compte" }} ?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Ce vendeur ne pourra plus se connecter ni publier, et ses produits seront automatiquement masqués.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = banReasonDraft,
+                        onValueChange = { banReasonDraft = it },
+                        label = { Text("Motif de suspension (optionnel)") },
+                        placeholder = { Text("Ex. Produits interdits, spam, arnaque signalée") },
+                        minLines = 2,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("ban_reason_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateUserStatus(target.id, false, banReasonDraft)
+                        userToSuspend = null
+                        banReasonDraft = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_suspend_user_button"),
+                ) {
+                    Text("Suspendre")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToSuspend = null; banReasonDraft = "" }) { Text("Annuler") }
+            },
+        )
+    }
+
+    // Confirm reactivate user dialog
+    userToReactivate?.let { target ->
+        AlertDialog(
+            onDismissRequest = { userToReactivate = null },
+            title = { Text("Réactiver ${target.fullName.ifBlank { "ce compte" }} ?") },
+            text = { Text("Le vendeur pourra de nouveau se connecter à BABAKO et gérer sa boutique.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateUserStatus(target.id, true, "")
+                        userToReactivate = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("confirm_reactivate_user_button"),
+                ) {
+                    Text("Réactiver")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToReactivate = null }) { Text("Annuler") }
+            },
+        )
+    }
+
+    // Confirm delete user dialog
+    userToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { userToDelete = null },
+            title = { Text("Supprimer définitivement ?") },
+            text = {
+                Text("Le compte « ${target.fullName.ifBlank { target.phone }} » ainsi que tous ses produits (${target.productsCount}), demandes et avis seront supprimés de façon irréversible.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteUser(target.id)
+                        userToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
+                    modifier = Modifier.testTag("confirm_delete_user_button"),
+                ) {
+                    Text("Supprimer le compte")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToDelete = null }) { Text("Annuler") }
+            },
+        )
+    }
+
+    // Confirm Premium / subscription change dialog
+    pendingSubAction?.let { (target, action) ->
+        val actionLabel = when (action) {
+            "1 mois" -> "Passer Premium (+1 Mois)"
+            "3 mois" -> "Passer Premium (+3 Mois)"
+            "1 an" -> "Passer Premium (+1 An)"
+            "trial" -> "Accorder un essai de 7 jours"
+            "suspend" -> "Retirer l'abonnement Premium"
+            else -> "Modifier l'abonnement ($action)"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingSubAction = null },
+            title = { Text("Confirmer l'abonnement") },
+            text = { Text("$actionLabel pour ${target.fullName.ifBlank { target.phone }} ?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSubscription(target.id, action)
+                        pendingSubAction = null
+                    },
+                    colors = if (action == "suspend") {
+                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    },
+                    modifier = Modifier.testTag("confirm_subscription_action_button"),
+                ) {
+                    Text("Confirmer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSubAction = null }) { Text("Annuler") }
+            },
+        )
     }
 
     reviewToDelete?.let { rev ->
@@ -1416,19 +1667,68 @@ private fun UsersTabContent(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                placeholder = { Text("Rechercher un vendeur, téléphone, ville...") },
+                placeholder = { Text("Rechercher par nom, ID, WhatsApp ou ville...") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("admin_users_search_input"),
             )
         }
 
-        items(filtered, key = { it.id }) { user ->
-            AdminUserCard(
-                user = user,
-                isBusy = state.busyId == user.id,
-                onAction = { action -> onUpdateSubscription(user.id, action) },
-            )
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val filterItems = listOf(
+                    "all" to "Tous (${state.users.size})",
+                    "active" to "Actifs (${counts[0]})",
+                    "inactive_30d" to "Inactifs +30j (${counts[1]})",
+                    "premium" to "Premium (${counts[2]})",
+                    "banned" to "Suspendus (${counts[3]})",
+                )
+                filterItems.forEach { (key, label) ->
+                    FilterChip(
+                        selected = filter == key,
+                        onClick = { filter = key },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("admin_users_filter_$key"),
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Aucun utilisateur ne correspond à ce filtre.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { user ->
+                AdminUserCard(
+                    user = user,
+                    isBusy = state.busyId == user.id,
+                    onOpenWhatsApp = { openVendorWhatsApp(context, user) },
+                    onRequestSubscriptionAction = { action -> pendingSubAction = user to action },
+                    onRequestSuspend = {
+                        banReasonDraft = user.banReason.orEmpty()
+                        userToSuspend = user
+                    },
+                    onRequestReactivate = { userToReactivate = user },
+                    onRequestDelete = { userToDelete = user },
+                )
+            }
         }
 
         if (state.reviews.isNotEmpty()) {
@@ -1483,44 +1783,54 @@ private fun UsersTabContent(
 private fun AdminUserCard(
     user: AdminUserDto,
     isBusy: Boolean,
-    onAction: (String) -> Unit,
+    onOpenWhatsApp: () -> Unit,
+    onRequestSubscriptionAction: (String) -> Unit,
+    onRequestSuspend: () -> Unit,
+    onRequestReactivate: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
+    val nf = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
     val roleLabel = when (user.role) {
         "super_admin" -> "Super-Admin"
         "wholesaler" -> "Grossiste"
         "merchant" -> "Commerçant"
         else -> "Particulier"
     }
-    val statusColor = when {
-        user.subscriptionStatus == "active" && user.daysRemaining > 0 -> EmeraldPrimary
-        user.subscriptionStatus == "trial" && user.daysRemaining > 0 -> AmberAccent
-        else -> MaterialTheme.colorScheme.error
-    }
-    val statusText = when {
-        user.role == "super_admin" -> "Admin"
-        user.subscriptionStatus == "active" && user.daysRemaining > 0 -> "${user.daysRemaining} j restants"
-        user.subscriptionStatus == "trial" && user.daysRemaining > 0 -> "Essai · ${user.daysRemaining} j"
-        else -> "Plan Gratuit (Expiré)"
+    val isPremiumActive = user.isPremium || (user.subscriptionStatus == "active" && user.daysRemaining > 0)
+    val isInactiveLong = user.isActive && user.inactiveDays >= 30
+    val createdDate = remember(user.createdAt) { formatShortDate(user.createdAt) }
+    val lastActiveLabel = remember(user.lastActiveAt, user.inactiveDays) {
+        formatRelativeActivity(user.lastActiveAt, user.inactiveDays)
     }
 
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                !user.isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                isInactiveLong -> AmberAccent.copy(alpha = 0.5f)
+                isPremiumActive -> EmeraldPrimary.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            },
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("admin_user_card_${user.id}"),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = user.fullName.ifBlank { "Utilisateur" },
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1534,72 +1844,177 @@ private fun AdminUserCard(
                         }
                     }
                     Text(
-                        text = "${user.phone} · ${user.city.ifBlank { "Burkina" }} · $roleLabel",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "ID ${user.id.take(8)} · ${user.city.ifBlank { "Burkina" }} · $roleLabel",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "${user.productsCount} produit(s)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (user.reviewCount > 0) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "${String.format(Locale.US, "%.1f", user.avgRating)} (${user.reviewCount})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
+                    Text(
+                        text = "${user.phone} · Inscrit le $createdDate",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onOpenWhatsApp,
+                    modifier = Modifier.testTag("admin_user_whatsapp_${user.id}"),
+                ) {
+                    Icon(
+                        Icons.Rounded.Chat,
+                        contentDescription = "Contacter sur WhatsApp",
+                        tint = Color(0xFF16A34A),
+                    )
+                }
+            }
+
+            // Status badges row
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!user.isActive) {
+                    UserBadgePill("Suspendu", MaterialTheme.colorScheme.error)
+                }
+                if (user.role == "super_admin") {
+                    UserBadgePill("Super-Admin", MaterialTheme.colorScheme.primary)
+                } else if (isPremiumActive) {
+                    UserBadgePill("Premium · ${user.daysRemaining}j", EmeraldPrimary)
+                } else if (user.subscriptionStatus == "trial" && user.daysRemaining > 0) {
+                    UserBadgePill("Essai · ${user.daysRemaining}j", AmberAccent)
+                } else {
+                    UserBadgePill("Gratuit", Color(0xFF64748B))
+                }
+
+                if (isInactiveLong) {
+                    UserBadgePill("Inactif depuis ${user.inactiveDays}j", Color(0xFFD97706))
+                } else {
+                    UserBadgePill(lastActiveLabel, Color(0xFF0284C7))
+                }
+            }
+
+            // Stats summary row
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${user.productsCount} produit(s)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Text(
+                        text = "${nf.format(user.totalViews)} vues • ${nf.format(user.totalWhatsappClicks)} WA",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (user.reviewCount > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(13.dp))
+                            Text(
+                                text = "${String.format(Locale.US, "%.1f", user.avgRating)} (${user.reviewCount})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            )
                         }
                     }
                 }
+            }
+
+            if (!user.isActive && !user.banReason.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = statusColor.copy(alpha = 0.14f),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = statusText,
-                        color = statusColor,
+                        text = "Motif : ${user.banReason}",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }
 
             if (user.role != "super_admin") {
-                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    QuickPlanButton("+1 Mois", enabled = !isBusy) { onAction("1 mois") }
-                    QuickPlanButton("+3 Mois", enabled = !isBusy) { onAction("3 mois") }
-                    QuickPlanButton("+1 An", enabled = !isBusy) { onAction("1 an") }
-                    QuickPlanButton("Essai 7j", enabled = !isBusy) { onAction("trial") }
+                    QuickPlanButton("+1 Mois", enabled = !isBusy) { onRequestSubscriptionAction("1 mois") }
+                    QuickPlanButton("+3 Mois", enabled = !isBusy) { onRequestSubscriptionAction("3 mois") }
+                    QuickPlanButton("+1 An", enabled = !isBusy) { onRequestSubscriptionAction("1 an") }
+                    if (isPremiumActive) {
+                        OutlinedButton(
+                            onClick = { onRequestSubscriptionAction("suspend") },
+                            enabled = !isBusy,
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB45309)),
+                        ) {
+                            Text("Retirer Premium")
+                        }
+                    }
+                    if (user.isActive) {
+                        OutlinedButton(
+                            onClick = onRequestSuspend,
+                            enabled = !isBusy,
+                            modifier = Modifier.height(48.dp).testTag("admin_suspend_user_${user.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Rounded.PersonOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Suspendre")
+                        }
+                    } else {
+                        Button(
+                            onClick = onRequestReactivate,
+                            enabled = !isBusy,
+                            modifier = Modifier.height(48.dp).testTag("admin_reactivate_user_${user.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Réactiver")
+                        }
+                    }
                     OutlinedButton(
-                        onClick = { onAction("suspend") },
+                        onClick = onRequestDelete,
                         enabled = !isBusy,
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier.height(48.dp).testTag("admin_delete_user_${user.id}"),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = BorderStroke(1.dp, Color(0xFF991B1B).copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF991B1B)),
                     ) {
-                        Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Suspendre")
+                        Text("Supprimer")
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UserBadgePill(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = color.copy(alpha = 0.14f),
+    ) {
+        Text(
+            text = text,
+            color = color,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -1623,16 +2038,33 @@ private fun ProductsTabContent(
     onDeleteProduct: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
     var productToDelete by remember { mutableStateOf<AdminProductDto?>(null) }
     val nf = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
 
-    val filtered = remember(state.products, query) {
+    val counts = remember(state.products) {
+        val online = state.products.count { it.isActive }
+        val outOfStock = state.products.count { it.stockQty <= 0 }
+        val noPhoto = state.products.count { !it.hasImage }
+        val hidden = state.products.count { !it.isActive }
+        listOf(online, outOfStock, noPhoto, hidden)
+    }
+
+    val filtered = remember(state.products, query, filter) {
+        val byFilter = when (filter) {
+            "online" -> state.products.filter { it.isActive }
+            "out_of_stock" -> state.products.filter { it.stockQty <= 0 }
+            "no_photo" -> state.products.filter { !it.hasImage }
+            "hidden" -> state.products.filter { !it.isActive }
+            else -> state.products
+        }
         val q = query.trim().lowercase()
-        if (q.isBlank()) state.products
-        else state.products.filter {
+        if (q.isBlank()) byFilter
+        else byFilter.filter {
             it.title.lowercase().contains(q) ||
                 it.sellerName.lowercase().contains(q) ||
-                it.city.lowercase().contains(q)
+                it.city.lowercase().contains(q) ||
+                it.category.lowercase().contains(q)
         }
     }
 
@@ -1640,7 +2072,7 @@ private fun ProductsTabContent(
         AlertDialog(
             onDismissRequest = { productToDelete = null },
             title = { Text("Supprimer ce produit ?") },
-            text = { Text("« ${product.title} » sera retiré du catalogue BABAKO.") },
+            text = { Text("« ${product.title} » sera retiré définitivement du catalogue BABAKO.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1666,77 +2098,197 @@ private fun ProductsTabContent(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                placeholder = { Text("Rechercher un produit, vendeur, ville...") },
+                placeholder = { Text("Rechercher un produit, vendeur, catégorie...") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("admin_products_search_input"),
             )
         }
 
-        items(filtered, key = { it.id }) { product ->
-            val isBusy = state.busyId == product.id
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                val filterItems = listOf(
+                    "all" to "Tous (${state.products.size})",
+                    "online" to "En ligne (${counts[0]})",
+                    "out_of_stock" to "Rupture (${counts[1]})",
+                    "no_photo" to "Sans photo (${counts[2]})",
+                    "hidden" to "Masqués (${counts[3]})",
+                )
+                filterItems.forEach { (key, label) ->
+                    FilterChip(
+                        selected = filter == key,
+                        onClick = { filter = key },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("admin_products_filter_$key"),
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = product.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${nf.format(product.priceUnit)} FCFA · ${product.city.ifBlank { "Burkina" }}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "${product.sellerName} (${product.sellerPhone})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (product.isActive) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.errorContainer,
-                        ) {
+                    Text(
+                        text = "Aucun produit ne correspond à ce filtre.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { product ->
+                val isBusy = state.busyId == product.id
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            !product.isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                            !product.hasImage -> AmberAccent.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        },
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = if (product.isActive) "Visible" else "Masqué",
+                                text = product.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${nf.format(product.priceUnit)} FCFA · ${product.city.ifBlank { "Burkina" }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${product.sellerName} (${product.sellerPhone})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (product.isActive) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                UserBadgePill(
+                                    text = if (product.isActive) "En ligne" else "Masqué",
+                                    color = if (product.isActive) EmeraldPrimary else MaterialTheme.colorScheme.error,
+                                )
+                                UserBadgePill(
+                                    text = if (product.stockQty <= 0) "Rupture" else "Stock : ${product.stockQty}",
+                                    color = if (product.stockQty <= 0) Color(0xFFDC2626) else Color(0xFF2563EB),
+                                )
+                                if (!product.hasImage) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = AmberAccent.copy(alpha = 0.16f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.ImageNotSupported, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(12.dp))
+                                            Text(
+                                                text = "Sans photo",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFFB45309),
+                                            )
+                                        }
+                                    }
+                                }
+                                UserBadgePill(
+                                    text = "${nf.format(product.viewsCount)} vues • ${nf.format(product.whatsappClicks)} WA",
+                                    color = Color(0xFF64748B),
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onToggleProduct(product) }, enabled = !isBusy) {
+                            Icon(
+                                imageVector = if (product.isActive) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (product.isActive) "Masquer le produit" else "Afficher le produit",
                             )
                         }
-                    }
-                    IconButton(onClick = { onToggleProduct(product) }, enabled = !isBusy) {
-                        Icon(
-                            imageVector = if (product.isActive) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (product.isActive) "Masquer le produit" else "Afficher le produit",
-                        )
-                    }
-                    IconButton(onClick = { productToDelete = product }, enabled = !isBusy) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Supprimer le produit",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                        IconButton(onClick = { productToDelete = product }, enabled = !isBusy) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Supprimer le produit",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+private fun formatShortDate(raw: String?): String {
+    if (raw.isNullOrBlank()) return "—"
+    val iso = raw.take(10)
+    val parts = iso.split("-")
+    return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else iso
+}
+
+private fun formatRelativeActivity(raw: String?, inactiveDays: Int): String {
+    if (raw.isNullOrBlank()) return "Activité inconnue"
+    if (inactiveDays >= 1) return "Actif il y a ${inactiveDays}j"
+    return try {
+        val clean = raw.replace("Z", "").substringBefore(".")
+        val formatter = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val parsed = formatter.parse(clean) ?: return "Actif aujourd'hui"
+        val diffMin = ((System.currentTimeMillis() - parsed.time) / 60000L).coerceAtLeast(0L)
+        when {
+            diffMin < 5L -> "Actif à l'instant"
+            diffMin < 60L -> "Actif il y a ${diffMin}min"
+            else -> "Actif il y a ${diffMin / 60L}h"
+        }
+    } catch (_: Exception) {
+        "Actif récemment"
+    }
+}
+
+private fun openVendorWhatsApp(context: Context, user: AdminUserDto) {
+    val digits = user.phone.filter { it.isDigit() }
+    val normalized = when {
+        digits.length == 8 -> "226$digits"
+        digits.length >= 10 -> digits
+        else -> ""
+    }
+    if (normalized.isBlank()) {
+        Toast.makeText(context, "Numéro WhatsApp invalide.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val msg = "Bonjour ${user.fullName.ifBlank { "cher vendeur" }}, ici l'administration BABAKO :"
+    try {
+        val url = "https://wa.me/$normalized?text=${URLEncoder.encode(msg, "UTF-8")}"
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Exception) {
+        Toast.makeText(context, "Impossible d'ouvrir WhatsApp sur cet appareil.", Toast.LENGTH_SHORT).show()
     }
 }
 

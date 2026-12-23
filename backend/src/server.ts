@@ -211,6 +211,9 @@ function publicUser(row: Record<string, unknown>) {
     role,
     is_verified: isVerifiedActive,
     is_premium: isPremiumActive,
+    is_active: row.is_active !== false,
+    ban_reason: row.ban_reason || null,
+    last_active_at: row.last_active_at || null,
     is_super_admin: role === 'super_admin' || isFounderPhone(phone),
     subscription_tier: isPremiumActive ? 'pro' : 'free',
     subscription_status: effectiveStatus,
@@ -246,6 +249,9 @@ async function ensureSchemaMigrations(): Promise<void> {
      )`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free'`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial'`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial'`,
@@ -334,6 +340,15 @@ async function ensureSchemaMigrations(): Promise<void> {
      )`,
     `CREATE INDEX IF NOT EXISTS idx_subscription_requests_status ON subscription_requests(status, created_at DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_subscription_requests_user ON subscription_requests(user_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS admin_logs (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       action VARCHAR(80) NOT NULL,
+       target_type VARCHAR(40) NOT NULL,
+       target_id VARCHAR(120) NOT NULL DEFAULT '',
+       details TEXT NOT NULL DEFAULT '',
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`,
   ];
 
   for (const sql of statements) {
@@ -517,8 +532,8 @@ app.post('/api/auth/login', async (req, res: Response) => {
   const last8 = phoneDigits.slice(-8);
   try {
     const result = await pool.query(
-      `SELECT id, full_name, phone, password_hash, city, role, is_verified, subscription_tier,
-              subscription_status, subscription_plan, subscription_expires_at,
+      `SELECT id, full_name, phone, password_hash, city, role, is_verified, is_active, ban_reason, last_active_at,
+              subscription_tier, subscription_status, subscription_plan, subscription_expires_at,
               rfq_credits, wallet_balance, created_at
        FROM users
        WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $2
@@ -535,9 +550,17 @@ app.post('/api/auth/login', async (req, res: Response) => {
       res.status(401).json({ error: 'Numéro ou mot de passe incorrect.' });
       return;
     }
+    if (user.is_active === false) {
+      const reason = user.ban_reason ? ` Motif : ${user.ban_reason}` : '';
+      res.status(403).json({
+        error: `Votre compte a été suspendu par l’administration BABAKO.${reason}`,
+      });
+      return;
+    }
+    await pool.query(`UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = $1`, [user.id]).catch(() => undefined);
     const effectiveRole: UserRole = isFounderPhone(user.phone) ? 'super_admin' : user.role;
     const token = signToken({ userId: user.id, role: effectiveRole, phone: user.phone });
-    res.json({ token, user: publicUser({ ...user, role: effectiveRole }) });
+    res.json({ token, user: publicUser({ ...user, role: effectiveRole, last_active_at: new Date().toISOString() }) });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Erreur lors de la connexion.' });
@@ -565,8 +588,8 @@ app.post('/api/auth/init-super-admin', async (_req, res: Response) => {
 app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, full_name, phone, city, role, is_verified, subscription_tier,
-              subscription_status, subscription_plan, subscription_expires_at,
+      `SELECT id, full_name, phone, city, role, is_verified, is_active, ban_reason, last_active_at,
+              subscription_tier, subscription_status, subscription_plan, subscription_expires_at,
               rfq_credits, wallet_balance, created_at
        FROM users WHERE id = $1`,
       [req.user!.userId]
@@ -576,8 +599,11 @@ app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) =>
       return;
     }
     const row = result.rows[0];
+    if (row.is_active !== false) {
+      await pool.query(`UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = $1`, [row.id]).catch(() => undefined);
+    }
     const effectiveRole: UserRole = isFounderPhone(row.phone) ? 'super_admin' : row.role;
-    res.json(publicUser({ ...row, role: effectiveRole }));
+    res.json(publicUser({ ...row, role: effectiveRole, last_active_at: new Date().toISOString() }));
   } catch (err) {
     console.error('GET /users/me error:', err);
     res.status(500).json({ error: 'Erreur chargement du profil.' });
@@ -738,7 +764,7 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
 
   try {
     const uRes = await pool.query(
-      `SELECT phone, role, subscription_tier, subscription_status, subscription_expires_at
+      `SELECT phone, role, is_active, ban_reason, subscription_tier, subscription_status, subscription_expires_at
        FROM users WHERE id = $1`,
       [req.user!.userId]
     );
@@ -747,6 +773,14 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
       return;
     }
     const user = uRes.rows[0];
+    if (user.is_active === false) {
+      const reason = user.ban_reason ? ` Motif : ${user.ban_reason}` : '';
+      res.status(403).json({
+        error: `Compte suspendu : impossible de publier un produit.${reason}`,
+      });
+      return;
+    }
+    await pool.query(`UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = $1`, [req.user!.userId]).catch(() => undefined);
     const isSeller = user.role === 'merchant' || user.role === 'wholesaler';
     const isExpiredByDate =
       user.subscription_expires_at && new Date(user.subscription_expires_at).getTime() <= Date.now();

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.babako.admin.data.ActivationCodeDto
 import com.babako.admin.data.AdminAnnouncementDto
 import com.babako.admin.data.AdminAvailableUpdate
+import com.babako.admin.data.AdminLogDto
 import com.babako.admin.data.AdminProductDto
 import com.babako.admin.data.AdminRepository
 import com.babako.admin.data.AdminReviewDto
@@ -70,6 +71,7 @@ data class AdminUiState(
     val announcements: List<AdminAnnouncementDto> = emptyList(),
     val subscriptionRequests: List<AdminSubscriptionRequestDto> = emptyList(),
     val pendingRequestsCount: Int = 0,
+    val logs: List<AdminLogDto> = emptyList(),
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
     val busyId: String? = null,
@@ -105,6 +107,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             products = emptyList(),
                             subscriptionRequests = emptyList(),
                             pendingRequestsCount = 0,
+                            logs = emptyList(),
                             lastGeneratedCode = null,
                         )
                     }
@@ -327,6 +330,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val reviewsDeferred = async { repository.fetchReviews() }
             val announcementsDeferred = async { repository.fetchAnnouncements() }
             val subRequestsDeferred = async { repository.fetchSubscriptionRequests() }
+            val logsDeferred = async { repository.fetchLogs() }
 
             val statsRes = statsDeferred.await()
             val codesRes = codesDeferred.await()
@@ -335,8 +339,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val reviewsRes = reviewsDeferred.await()
             val announcementsRes = announcementsDeferred.await()
             val subRequestsRes = subRequestsDeferred.await()
+            val logsRes = logsDeferred.await()
 
-            val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes, subRequestsRes)
+            val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes, subRequestsRes, logsRes)
                 .firstOrNull { it.isFailure }
                 ?.exceptionOrNull()
                 ?.message
@@ -355,6 +360,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     announcements = announcementsRes.getOrDefault(current.announcements),
                     subscriptionRequests = nextReqs,
                     pendingRequestsCount = nextPending,
+                    logs = logsRes.getOrDefault(current.logs),
                     errorMessage = firstError,
                 )
             }
@@ -420,6 +426,51 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _state.update {
                         it.copy(busyId = null, errorMessage = err.message ?: "Mise à jour impossible.")
+                    }
+                }
+        }
+    }
+
+    fun updateUserStatus(userId: String, isActive: Boolean, banReason: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = userId, errorMessage = null, feedbackMessage = null) }
+            repository.updateUserStatus(userId, isActive, banReason.trim())
+                .onSuccess { msg ->
+                    _state.update {
+                        it.copy(
+                            busyId = null,
+                            feedbackMessage = msg.ifBlank {
+                                if (isActive) "Compte réactivé." else "Compte suspendu."
+                            },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Modification du statut impossible.")
+                    }
+                }
+        }
+    }
+
+    fun deleteUser(userId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = userId, errorMessage = null, feedbackMessage = null) }
+            repository.deleteUser(userId)
+                .onSuccess { msg ->
+                    _state.update { current ->
+                        current.copy(
+                            busyId = null,
+                            users = current.users.filterNot { it.id == userId },
+                            feedbackMessage = msg.ifBlank { "Compte supprimé définitivement." },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Suppression du compte impossible.")
                     }
                 }
         }

@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
                                 onGenerateCode = vm::generateCode,
                                 onDeleteCode = vm::deleteCode,
                                 onUpdateSubscription = vm::updateUserSubscription,
+                                onUpdateUserStatus = vm::updateUserStatus,
+                                onDeleteUser = vm::deleteUser,
                                 onToggleProduct = vm::toggleProductVisibility,
                                 onDeleteProduct = vm::deleteProduct,
                                 onDeleteReview = vm::deleteReview,
