@@ -8,6 +8,7 @@ on:
       - 'admin-app/**'
       - '.github/workflows/build-admin.yml'
       - 'debug.keystore.base64'
+      - 'signing/keystore_config.txt'
   workflow_dispatch:
 
 permissions:
@@ -106,21 +107,44 @@ jobs:
           fi
 
           # Localiser et restaurer debug.keystore pour la tâche Gradle assembleDebug
+          # Ordre de priorité :
+          # 1) Secrets GitHub (KEYSTORE_BASE64 + mots de passe/alias) -> re-signature apksigner
+          # 2) debug.keystore.base64 à la racine du dépôt (ou sous-dossier android/)
+          # 3) signing/keystore_config.txt (copie texte brute non filtrée de debug.keystore.base64)
           B64_PATH=""
-          if [ -f "$PROJECT_DIR/debug.keystore.base64" ]; then
+          B64_SOURCE=""
+          if [ -f "$PROJECT_DIR/debug.keystore.base64" ] && [ -s "$PROJECT_DIR/debug.keystore.base64" ]; then
             B64_PATH="$PROJECT_DIR/debug.keystore.base64"
-          elif [ -f "debug.keystore.base64" ]; then
+            B64_SOURCE="debug.keystore.base64"
+          elif [ -f "debug.keystore.base64" ] && [ -s "debug.keystore.base64" ]; then
             B64_PATH="debug.keystore.base64"
+            B64_SOURCE="debug.keystore.base64"
           else
-            B64_PATH="$(find . -maxdepth 3 -name "debug.keystore.base64" -not -path "./.git/*" | head -n 1 || true)"
+            FOUND_B64="$(find . -maxdepth 3 -name "debug.keystore.base64" -not -path "./.git/*" | head -n 1 || true)"
+            if [ -n "$FOUND_B64" ] && [ -s "$FOUND_B64" ]; then
+              B64_PATH="$FOUND_B64"
+              B64_SOURCE="debug.keystore.base64"
+            elif [ -f "$PROJECT_DIR/signing/keystore_config.txt" ] && [ -s "$PROJECT_DIR/signing/keystore_config.txt" ]; then
+              B64_PATH="$PROJECT_DIR/signing/keystore_config.txt"
+              B64_SOURCE="signing/keystore_config.txt"
+            elif [ -f "signing/keystore_config.txt" ] && [ -s "signing/keystore_config.txt" ]; then
+              B64_PATH="signing/keystore_config.txt"
+              B64_SOURCE="signing/keystore_config.txt"
+            else
+              FOUND_TXT="$(find . -maxdepth 3 -name "keystore_config.txt" -not -path "./.git/*" | head -n 1 || true)"
+              if [ -n "$FOUND_TXT" ] && [ -s "$FOUND_TXT" ]; then
+                B64_PATH="$FOUND_TXT"
+                B64_SOURCE="signing/keystore_config.txt"
+              fi
+            fi
           fi
 
           if [ -n "$B64_PATH" ] && [ -s "$B64_PATH" ]; then
             if ! tr -d '[:space:]' < "$B64_PATH" | base64 -d > "$PROJECT_DIR/debug.keystore"; then
-              echo "::error title=debug.keystore.base64 invalide::Impossible de décoder $B64_PATH en base64."
+              echo "::error title=Keystore base64 invalide::Impossible de décoder $B64_PATH en base64."
               exit 1
             fi
-            echo "debug.keystore permanent restauré depuis $B64_PATH."
+            echo "debug.keystore permanent restauré depuis $B64_SOURCE ($B64_PATH)."
           elif [ -s "$PROJECT_DIR/debug.keystore" ]; then
             echo "debug.keystore existant réutilisé."
           elif [ "$USE_CUSTOM" = "true" ]; then
@@ -136,7 +160,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
             echo "debug.keystore temporaire généré pour la compilation (re-signature permanente ensuite via apksigner)."
           else
-            echo "::error title=Keystore permanent introuvable::Aucun fichier debug.keystore.base64 trouvé dans le dépôt et aucun secret KEYSTORE_BASE64 configuré. Poussez debug.keystore.base64 à la racine de main ou ajoutez les 4 secrets GitHub."
+            echo "::error title=Keystore permanent introuvable::Aucune source de signature trouvée (secret KEYSTORE_BASE64, debug.keystore.base64 ou signing/keystore_config.txt)."
             exit 1
           fi
 
