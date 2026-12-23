@@ -34,13 +34,15 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -442,81 +444,144 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                 }
             }
         }
-    }
 
-    // OTA GitHub Releases Auto-Update Dialog
-    updateState.availableUpdate?.let { update ->
-        AlertDialog(
-            onDismissRequest = { vm.dismissUpdateDialog() },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Text(
-                    text = "Nouvelle mise à jour BABAKO disponible",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+        // Discreet Play Store-style non-blocking OTA update banner
+        val showUpdateBanner = updateState.availableUpdate != null && !updateState.isBannerDismissed && !showSplash
+        AnimatedVisibility(
+            visible = showUpdateBanner,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = if (user != null) 76.dp else 12.dp
                 )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Version ${update.versionName} prête à installer.",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (update.releaseNotes.isNotBlank()) {
-                        Text(
-                            text = update.releaseNotes.take(400),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (updateState.isDownloading) {
-                        val pct = (updateState.progress * 100).toInt().coerceIn(0, 100)
-                        LinearProgressIndicator(
-                            progress = { updateState.progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = if (pct > 0) "Téléchargement : $pct %" else "Téléchargement en cours…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    updateState.error?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FasoRed
-                        )
+        ) {
+            updateState.availableUpdate?.let { update ->
+                val isError = !updateState.error.isNullOrBlank()
+                val pct = (updateState.progress * 100).toInt().coerceIn(0, 100)
+                val sizeLabel = remember(update.sizeBytes) {
+                    if (update.sizeBytes > 0L) {
+                        val mb = update.sizeBytes.toDouble() / (1024.0 * 1024.0)
+                        String.format(java.util.Locale.FRANCE, "%.1f Mo", mb)
+                    } else {
+                        "Mise à jour légère"
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { vm.startAppUpdate(context) },
-                    enabled = !updateState.isDownloading,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(10.dp)
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isError) FasoRed.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ota_update_banner")
                 ) {
-                    Text(
-                        text = when {
-                            updateState.isDownloading -> "Téléchargement…"
-                            updateState.needsPermission -> "Installer la mise à jour"
-                            else -> "Mettre à jour maintenant"
-                        },
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-            },
-            dismissButton = {
-                if (!updateState.isDownloading) {
-                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
-                        Text("Plus tard", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isError) FasoRed.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = if (isError) FasoRed else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(8.dp).size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (updateState.isDownloading) {
+                                        "Mise à jour ${update.versionName}…"
+                                    } else {
+                                        "BABAKO ${update.versionName} disponible"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        isError -> updateState.error.orEmpty()
+                                        updateState.isDownloading -> if (pct > 0) "Téléchargement en arrière-plan : $pct %" else "Téléchargement en arrière-plan…"
+                                        updateState.needsPermission -> "Autorisez l'installation puis touchez Installer"
+                                        else -> "$sizeLabel • Sans interruption"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isError) FasoRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!updateState.isDownloading) {
+                                Button(
+                                    onClick = { vm.startAppUpdate(context) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isError) FasoRed else MaterialTheme.colorScheme.primary
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("ota_update_action_button")
+                                ) {
+                                    Text(
+                                        text = when {
+                                            updateState.needsPermission -> "Installer"
+                                            isError -> "Réessayer"
+                                            else -> "Mettre à jour"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { vm.dismissUpdateDialog() },
+                                modifier = Modifier.testTag("ota_update_dismiss_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Masquer la bannière",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (updateState.isDownloading) {
+                            LinearProgressIndicator(
+                                progress = { updateState.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
                     }
                 }
             }
-        )
+        }
     }
 }
 

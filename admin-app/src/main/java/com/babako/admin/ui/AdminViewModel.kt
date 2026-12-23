@@ -44,6 +44,7 @@ data class AdminUpdateDialogState(
     val isDownloading: Boolean = false,
     val progress: Float = 0f,
     val needsPermission: Boolean = false,
+    val isBannerDismissed: Boolean = false,
     val error: String? = null,
 )
 
@@ -156,7 +157,10 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissUpdateDialog() {
-        if (!_updateState.value.isDownloading) {
+        val current = _updateState.value
+        if (current.isDownloading) {
+            _updateState.value = current.copy(isBannerDismissed = true)
+        } else {
             _updateState.value = AdminUpdateDialogState()
         }
     }
@@ -183,10 +187,19 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             when (result) {
                 is AdminUpdateInstallResult.InstallerLaunched -> _updateState.value = AdminUpdateDialogState()
                 is AdminUpdateInstallResult.NeedsInstallPermission -> _updateState.update {
-                    it.copy(isDownloading = false, needsPermission = true, error = null)
+                    it.copy(
+                        isDownloading = false,
+                        needsPermission = true,
+                        isBannerDismissed = false,
+                        error = "Autorisez l'installation depuis cette source puis touchez « Installer ».",
+                    )
                 }
                 is AdminUpdateInstallResult.Error -> _updateState.update {
-                    it.copy(isDownloading = false, error = result.message)
+                    it.copy(
+                        isDownloading = false,
+                        isBannerDismissed = false,
+                        error = result.message,
+                    )
                 }
             }
         }

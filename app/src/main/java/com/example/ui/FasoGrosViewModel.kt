@@ -60,6 +60,7 @@ data class UpdateDialogState(
     val isDownloading: Boolean = false,
     val progress: Float = 0f,
     val needsPermission: Boolean = false,
+    val isBannerDismissed: Boolean = false,
     val error: String? = null
 )
 
@@ -329,7 +330,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissUpdateDialog() {
-        if (!_updateState.value.isDownloading) {
+        val current = _updateState.value
+        if (current.isDownloading) {
+            _updateState.value = current.copy(isBannerDismissed = true)
+        } else {
             _updateState.value = UpdateDialogState()
         }
     }
@@ -360,10 +364,12 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                 is UpdateInstallResult.NeedsInstallPermission -> _updateState.value = _updateState.value.copy(
                     isDownloading = false,
                     needsPermission = true,
-                    error = "Autorisez l'installation depuis cette source puis appuyez sur « Installer la mise à jour »."
+                    isBannerDismissed = false,
+                    error = "Autorisez l'installation depuis cette source puis appuyez sur « Installer »."
                 )
                 is UpdateInstallResult.Error -> _updateState.value = _updateState.value.copy(
                     isDownloading = false,
+                    isBannerDismissed = false,
                     error = result.message
                 )
             }

@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -15,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class AvailableUpdate(
@@ -256,7 +259,67 @@ object AppUpdateManager {
         return launchApkInstaller(context, apkFile)
     }
 
+    private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pkgInfo.signingInfo ?: return emptySet()
+            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        } ?: return emptySet()
+
+        return rawSignatures.map { sig ->
+            digest.digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+        }.toSet()
+    }
+
+    private fun validateDownloadedApk(context: Context, apkFile: File): String? {
+        return try {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            @Suppress("DEPRECATION")
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                ?: return "Le fichier de mise à jour est corrompu ou incomplet."
+
+            if (archiveInfo.packageName != context.packageName) {
+                return "Mise à jour incompatible (identifiant d'application différent)."
+            }
+
+            val (installedCode, _) = getInstalledVersion(context)
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                archiveInfo.versionCode
+            }
+            if (archiveCode < installedCode) {
+                return "Cette mise à jour est plus ancienne que la version installée."
+            }
+
+            @Suppress("DEPRECATION")
+            val installedInfo = pm.getPackageInfo(context.packageName, flags)
+            val installedCerts = extractSigningDigests(installedInfo)
+            val archiveCerts = extractSigningDigests(archiveInfo)
+            if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {
+                return "Signature différente de la version installée. Désinstallez cette ancienne version puis installez la nouvelle une seule fois : les prochaines mises à jour seront automatiques."
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun launchApkInstaller(context: Context, apkFile: File): UpdateInstallResult {
+        validateDownloadedApk(context, apkFile)?.let { reason ->
+            return UpdateInstallResult.Error(reason)
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             try {
                 val settingsIntent = Intent(

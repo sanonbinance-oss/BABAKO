@@ -52,30 +52,43 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare debug keystore
+      - name: Prepare permanent signing keystore
+        id: signing
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f "$PROJECT_DIR/debug.keystore" ]; then
-            echo "debug.keystore déjà présent."
-          elif [ -f "$PROJECT_DIR/debug.keystore.base64" ]; then
-            base64 -d "$PROJECT_DIR/debug.keystore.base64" > "$PROJECT_DIR/debug.keystore"
-            echo "debug.keystore restauré depuis debug.keystore.base64."
+          # Toujours restaurer debug.keystore fixe depuis debug.keystore.base64 pour la compilation Gradle
+          if [ -f "$PROJECT_DIR/debug.keystore.base64" ]; then
+            tr -d '\r\n' < "$PROJECT_DIR/debug.keystore.base64" | base64 -d > "$PROJECT_DIR/debug.keystore"
+            echo "debug.keystore permanent restauré depuis $PROJECT_DIR/debug.keystore.base64."
           elif [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > "$PROJECT_DIR/debug.keystore"
-            echo "debug.keystore restauré depuis la racine."
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > "$PROJECT_DIR/debug.keystore"
+            echo "debug.keystore permanent restauré depuis la racine."
+          elif [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+            echo "ERREUR CRITIQUE : debug.keystore.base64 est introuvable. Génération aléatoire interdite pour éviter les conflits de signature OTA." >&2
+            exit 1
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$PROJECT_DIR/permanent-release.keystore"
+            keytool -list -v \
+              -keystore "$PROJECT_DIR/permanent-release.keystore" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -alias "$KEY_ALIAS" | grep -E "Alias name:|SHA256:"
+            echo "use_custom=true" >> "$GITHUB_OUTPUT"
+            echo "Clé de signature permanente détectée depuis les secrets GitHub."
           else
-            keytool -genkeypair -v \
+            keytool -list -v \
               -keystore "$PROJECT_DIR/debug.keystore" \
               -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "debug.keystore de compilation généré."
+              -alias androiddebugkey | grep -E "Alias name:|SHA256:"
+            echo "use_custom=false" >> "$GITHUB_OUTPUT"
+            echo "Clé de signature permanente utilisée : debug.keystore.base64."
           fi
 
       - name: Grant execute permission for gradlew
@@ -94,13 +107,36 @@ jobs:
           cd "$PROJECT_DIR"
           ./gradlew :admin-app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
 
-      - name: Rename APK
+      - name: Rename, sign (if secret configured) and verify APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
           ADMIN_APK: ${{ steps.version.outputs.apk }}
+          USE_CUSTOM: ${{ steps.signing.outputs.use_custom }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cp "$PROJECT_DIR/admin-app/build/outputs/apk/debug/admin-app-debug.apk" "$ADMIN_APK"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ "$USE_CUSTOM" = "true" ]; then
+            if [ -z "$APKSIGNER" ]; then
+              echo "ERREUR : apksigner introuvable." >&2
+              exit 1
+            fi
+            "$APKSIGNER" sign \
+              --ks "$PROJECT_DIR/permanent-release.keystore" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASSWORD" \
+              --out "${ADMIN_APK}.signed" \
+              "$ADMIN_APK"
+            mv "${ADMIN_APK}.signed" "$ADMIN_APK"
+            rm -f "$PROJECT_DIR/permanent-release.keystore"
+          fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$ADMIN_APK" | grep -E "Signer #1 certificate SHA-256 digest:|Verified"
+          fi
           sha256sum "$ADMIN_APK"
           ls -lh "$ADMIN_APK"
 
