@@ -35,9 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Inventory2
@@ -46,9 +48,11 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,7 +100,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.babako.admin.data.ActivationCodeDto
 import com.babako.admin.data.AdminProductDto
+import com.babako.admin.data.AdminReviewDto
 import com.babako.admin.data.AdminUserDto
+import com.babako.admin.data.ExpiringUserDto
 import com.babako.admin.ui.theme.AmberAccent
 import com.babako.admin.ui.theme.EmeraldPrimary
 import java.net.URLEncoder
@@ -104,6 +110,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 private enum class AdminTab(val label: String) {
+    DASHBOARD("Tableau"),
     CODES("Codes"),
     USERS("Vendeurs"),
     PRODUCTS("Produits"),
@@ -113,6 +120,7 @@ private enum class AdminTab(val label: String) {
 fun AdminLoginScreen(
     state: AdminUiState,
     onLogin: (String, String) -> Unit,
+    onInitSuperAdmin: (String, String) -> Unit,
     onClearError: () -> Unit,
     onToggleDarkMode: () -> Unit,
 ) {
@@ -246,7 +254,14 @@ fun AdminLoginScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Utilisez le même mot de passe ou code PIN que votre compte BABAKO (+22607452674).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = { onLogin(phone, password) },
                         enabled = !state.isLoggingIn,
@@ -268,6 +283,21 @@ fun AdminLoginScreen(
                             Text("Se connecter", fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    if (!state.superAdminInitialized) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onInitSuperAdmin(phone, password) },
+                            enabled = !state.isLoggingIn,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("init_super_admin_button"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text("Initialiser le compte Super-Admin", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -287,6 +317,9 @@ fun AdminMainScaffold(
     onUpdateSubscription: (String, String) -> Unit,
     onToggleProduct: (AdminProductDto) -> Unit,
     onDeleteProduct: (String) -> Unit,
+    onDeleteReview: (String) -> Unit,
+    onPublishAnnouncement: (String) -> Unit,
+    onDeactivateAnnouncement: (String) -> Unit,
     onClearFeedback: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -341,6 +374,7 @@ fun AdminMainScaffold(
             NavigationBar {
                 AdminTab.entries.forEachIndexed { idx, tab ->
                     val icon = when (tab) {
+                        AdminTab.DASHBOARD -> Icons.Rounded.Dashboard
                         AdminTab.CODES -> Icons.Rounded.VpnKey
                         AdminTab.USERS -> Icons.Rounded.People
                         AdminTab.PRODUCTS -> Icons.Rounded.Inventory2
@@ -367,6 +401,11 @@ fun AdminMainScaffold(
             }
             KpiStrip(state = state)
             when (currentTab) {
+                AdminTab.DASHBOARD -> DashboardTabContent(
+                    state = state,
+                    onPublishAnnouncement = onPublishAnnouncement,
+                    onDeactivateAnnouncement = onDeactivateAnnouncement,
+                )
                 AdminTab.CODES -> CodesTabContent(
                     state = state,
                     onSelectPlan = onSelectPlan,
@@ -376,12 +415,256 @@ fun AdminMainScaffold(
                 AdminTab.USERS -> UsersTabContent(
                     state = state,
                     onUpdateSubscription = onUpdateSubscription,
+                    onDeleteReview = onDeleteReview,
                 )
                 AdminTab.PRODUCTS -> ProductsTabContent(
                     state = state,
                     onToggleProduct = onToggleProduct,
                     onDeleteProduct = onDeleteProduct,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardTabContent(
+    state: AdminUiState,
+    onPublishAnnouncement: (String) -> Unit,
+    onDeactivateAnnouncement: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val nf = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
+    var announcementDraft by rememberSaveable { mutableStateOf("") }
+    val activeAnnouncement = state.announcements.firstOrNull { it.isActive }
+
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DashboardStatCard(
+                    label = "Utilisateurs totaux",
+                    value = "${state.stats.totalUsers}",
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                DashboardStatCard(
+                    label = "Premium actifs",
+                    value = "${state.stats.activeSubscriptions}",
+                    accent = EmeraldPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DashboardStatCard(
+                    label = "Revenus estimés",
+                    value = "${nf.format(state.stats.estimatedRevenueFcfa)} FCFA",
+                    accent = AmberAccent,
+                    modifier = Modifier.weight(1f),
+                )
+                DashboardStatCard(
+                    label = "Avis clients",
+                    value = "${state.stats.totalReviews}",
+                    accent = Color(0xFFD97706),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // Global Announcement Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = AmberAccent)
+                        Text("Annonce globale", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "Affiche une bannière d'information en haut de l'accueil de tous les utilisateurs de BABAKO.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (activeAnnouncement != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "En ligne : ${activeAnnouncement.message}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onDeactivateAnnouncement(activeAnnouncement.id) }) {
+                                    Text("Retirer", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = announcementDraft,
+                        onValueChange = { if (it.length <= 300) announcementDraft = it },
+                        label = { Text("Message de la bannière") },
+                        placeholder = { Text("Ex. Promo Premium : 1 Mois offert cette semaine !") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("announcement_input"),
+                    )
+                    Button(
+                        onClick = {
+                            onPublishAnnouncement(announcementDraft)
+                            announcementDraft = ""
+                        },
+                        enabled = !state.isPublishingAnnouncement && announcementDraft.trim().length >= 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("publish_announcement_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(
+                            if (state.isPublishingAnnouncement) "Publication..." else "Publier l'annonce",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expiring soon (< 3 days) list with WhatsApp reminder
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberAccent)
+                Text(
+                    text = "Expirations proches (< 3 jours) · ${state.stats.expiringSoonUsers.size}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+
+        if (state.stats.expiringSoonUsers.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Text(
+                        text = "Aucun vendeur n'expire dans les 3 prochains jours.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            items(state.stats.expiringSoonUsers, key = { "exp_${it.id}" }) { u ->
+                ExpiringVendorCard(
+                    user = u,
+                    onRemind = { sendExpiryReminderWhatsApp(context, u) },
+                )
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun DashboardStatCard(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpiringVendorCard(user: ExpiringUserDto, onRemind: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(user.fullName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = "${user.phone} · ${user.city}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Expire dans ${user.daysRemaining} jour(s)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AmberAccent,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onRemind,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(48.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Relancer", maxLines = 1)
             }
         }
     }
@@ -715,8 +998,11 @@ private fun VoucherCodeRow(
 private fun UsersTabContent(
     state: AdminUiState,
     onUpdateSubscription: (String, String) -> Unit,
+    onDeleteReview: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var reviewToDelete by remember { mutableStateOf<AdminReviewDto?>(null) }
+
     val filtered = remember(state.users, query) {
         val q = query.trim().lowercase()
         if (q.isBlank()) state.users
@@ -725,6 +1011,22 @@ private fun UsersTabContent(
                 it.phone.lowercase().contains(q) ||
                 it.city.lowercase().contains(q)
         }
+    }
+
+    reviewToDelete?.let { rev ->
+        AlertDialog(
+            onDismissRequest = { reviewToDelete = null },
+            title = { Text("Supprimer cet avis ?") },
+            text = { Text("Avis de ${rev.reviewerName} sur ${rev.vendorName} (${rev.rating}★).") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteReview(rev.id); reviewToDelete = null }) {
+                    Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reviewToDelete = null }) { Text("Annuler") }
+            },
+        )
     }
 
     LazyColumn(
@@ -749,6 +1051,51 @@ private fun UsersTabContent(
                 isBusy = state.busyId == user.id,
                 onAction = { action -> onUpdateSubscription(user.id, action) },
             )
+        }
+
+        if (state.reviews.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Modération des avis clients (${state.reviews.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            items(state.reviews, key = { "rev_${it.id}" }) { rev ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "${rev.vendorName} ← ${rev.reviewerName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                repeat(rev.rating.coerceIn(1, 5)) {
+                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            if (rev.comment.isNotBlank()) {
+                                Text(
+                                    text = rev.comment,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { reviewToDelete = rev }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer l'avis", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -813,11 +1160,27 @@ private fun AdminUserCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "${user.productsCount} produit(s) publié(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "${user.productsCount} produit(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (user.reviewCount > 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "${String.format(Locale.US, "%.1f", user.avgRating)} (${user.reviewCount})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1029,6 +1392,36 @@ private fun shareCodeOnWhatsApp(context: Context, code: ActivationCodeDto, rawPh
                 putExtra(Intent.EXTRA_TEXT, message)
             }
             context.startActivity(Intent.createChooser(sendIntent, "Envoyer le code via..."))
+        }
+    } catch (_: Exception) {
+        Toast.makeText(context, "Impossible d'ouvrir WhatsApp sur cet appareil.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun sendExpiryReminderWhatsApp(context: Context, user: ExpiringUserDto) {
+    val message = buildString {
+        append("Bonjour ${user.fullName}, ")
+        append("votre abonnement Premium BABAKO expire dans ${user.daysRemaining} jour(s). ")
+        append("Renouvelez maintenant pour conserver votre badge Vendeur Vérifié, ")
+        append("vos produits illimités et votre priorité dans le catalogue BABAKO !")
+    }
+    val digits = user.phone.filter { it.isDigit() }
+    val normalizedDigits = when {
+        digits.length == 8 -> "226$digits"
+        digits.length >= 10 -> digits
+        else -> ""
+    }
+    try {
+        if (normalizedDigits.isNotBlank()) {
+            val encoded = URLEncoder.encode(message, "UTF-8")
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$normalizedDigits?text=$encoded"))
+            context.startActivity(intent)
+        } else {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "Relancer sur WhatsApp"))
         }
     } catch (_: Exception) {
         Toast.makeText(context, "Impossible d'ouvrir WhatsApp sur cet appareil.", Toast.LENGTH_SHORT).show()

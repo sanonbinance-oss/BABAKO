@@ -13,6 +13,16 @@ data class LoginRequestDto(
     @param:Json(name = "password") val password: String,
 )
 
+data class SuperAdminStatusDto(
+    @param:Json(name = "initialized") val initialized: Boolean = true,
+)
+
+data class InitSuperAdminRequestDto(
+    @param:Json(name = "phone") val phone: String,
+    @param:Json(name = "password") val password: String,
+    @param:Json(name = "full_name") val fullName: String = "Super Admin BABAKO",
+)
+
 data class AdminAuthUserDto(
     @param:Json(name = "id") val id: String = "",
     @param:Json(name = "full_name") val fullName: String = "",
@@ -27,15 +37,27 @@ data class LoginResponseDto(
     @param:Json(name = "user") val user: AdminAuthUserDto = AdminAuthUserDto(),
 )
 
+data class ExpiringUserDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "full_name") val fullName: String = "",
+    @param:Json(name = "phone") val phone: String = "",
+    @param:Json(name = "city") val city: String = "",
+    @param:Json(name = "subscription_plan") val subscriptionPlan: String = "",
+    @param:Json(name = "days_remaining") val daysRemaining: Int = 0,
+)
+
 data class AdminStatsDto(
     @param:Json(name = "total_revenue_fcfa") val totalRevenueFcfa: Long = 0L,
+    @param:Json(name = "estimated_revenue_fcfa") val estimatedRevenueFcfa: Long = 0L,
     @param:Json(name = "total_users") val totalUsers: Int = 0,
     @param:Json(name = "active_subscriptions") val activeSubscriptions: Int = 0,
     @param:Json(name = "trial_subscriptions") val trialSubscriptions: Int = 0,
     @param:Json(name = "expired_subscriptions") val expiredSubscriptions: Int = 0,
     @param:Json(name = "active_products") val activeProducts: Int = 0,
     @param:Json(name = "total_orders") val totalOrders: Int = 0,
+    @param:Json(name = "total_reviews") val totalReviews: Int = 0,
     @param:Json(name = "open_disputes") val openDisputes: Int = 0,
+    @param:Json(name = "expiring_soon_users") val expiringSoonUsers: List<ExpiringUserDto> = emptyList(),
 )
 
 data class AdminUserDto(
@@ -51,7 +73,36 @@ data class AdminUserDto(
     @param:Json(name = "subscription_expires_at") val subscriptionExpiresAt: String? = null,
     @param:Json(name = "days_remaining") val daysRemaining: Int = 0,
     @param:Json(name = "products_count") val productsCount: Int = 0,
+    @param:Json(name = "avg_rating") val avgRating: Double = 0.0,
+    @param:Json(name = "review_count") val reviewCount: Int = 0,
     @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class AdminReviewDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "vendor_id") val vendorId: String = "",
+    @param:Json(name = "vendor_name") val vendorName: String = "",
+    @param:Json(name = "vendor_phone") val vendorPhone: String = "",
+    @param:Json(name = "reviewer_name") val reviewerName: String = "",
+    @param:Json(name = "rating") val rating: Int = 5,
+    @param:Json(name = "comment") val comment: String = "",
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class AdminAnnouncementDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "message") val message: String = "",
+    @param:Json(name = "is_active") val isActive: Boolean = false,
+    @param:Json(name = "created_at") val createdAt: String? = null,
+)
+
+data class CreateAnnouncementRequestDto(
+    @param:Json(name = "message") val message: String,
+)
+
+data class CreateAnnouncementResponseDto(
+    @param:Json(name = "message") val message: String = "",
+    @param:Json(name = "announcement") val announcement: AdminAnnouncementDto? = null,
 )
 
 data class UpdateSubscriptionRequestDto(
@@ -106,6 +157,12 @@ interface AdminApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): LoginResponseDto
 
+    @GET("auth/super-admin-status")
+    suspend fun getSuperAdminStatus(): SuperAdminStatusDto
+
+    @POST("auth/init-super-admin")
+    suspend fun initSuperAdmin(@Body body: InitSuperAdminRequestDto): LoginResponseDto
+
     @GET("admin/stats")
     suspend fun getStats(): AdminStatsDto
 
@@ -138,4 +195,19 @@ interface AdminApi {
 
     @DELETE("admin/products/{productId}")
     suspend fun deleteProduct(@Path("productId") productId: String): MessageResponseDto
+
+    @GET("admin/reviews")
+    suspend fun getReviews(): List<AdminReviewDto>
+
+    @DELETE("admin/reviews/{reviewId}")
+    suspend fun deleteReview(@Path("reviewId") reviewId: String): MessageResponseDto
+
+    @GET("admin/announcements")
+    suspend fun getAnnouncements(): List<AdminAnnouncementDto>
+
+    @POST("admin/announcements")
+    suspend fun createAnnouncement(@Body body: CreateAnnouncementRequestDto): CreateAnnouncementResponseDto
+
+    @DELETE("admin/announcements/{id}")
+    suspend fun deleteAnnouncement(@Path("id") id: String): MessageResponseDto
 }

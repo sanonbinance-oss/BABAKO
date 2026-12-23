@@ -271,4 +271,28 @@ CREATE TABLE IF NOT EXISTS activation_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_activation_codes_used ON activation_codes(is_used, created_at DESC);
 
+ALTER TABLE products ALTER COLUMN image_url TYPE TEXT;
 
+-- 11. Avis & Notes des Commerçants (1 à 5 étoiles)
+CREATE TABLE IF NOT EXISTS vendor_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    vendor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reviewer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reviewer_name VARCHAR(120) NOT NULL,
+    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (vendor_id, reviewer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vendor_reviews_vendor ON vendor_reviews(vendor_id, created_at DESC);
+
+-- 12. Annonces Globales (bannière d'information en haut de l'accueil)
+CREATE TABLE IF NOT EXISTS app_announcements (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    message TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_app_announcements_active ON app_announcements(is_active, created_at DESC);

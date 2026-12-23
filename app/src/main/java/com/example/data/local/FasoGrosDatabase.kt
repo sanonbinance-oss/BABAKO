@@ -17,7 +17,7 @@ import androidx.room.RoomDatabase
         BuyRequestEntity::class,
         FavoriteProductEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class FasoGrosDatabase : RoomDatabase() {

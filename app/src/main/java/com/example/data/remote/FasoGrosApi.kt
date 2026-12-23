@@ -74,6 +74,8 @@ data class ProductDto(
     @Json(name = "is_boosted") val isBoosted: Boolean = false,
     @Json(name = "views_count") val viewsCount: Int = 0,
     @Json(name = "whatsapp_clicks") val whatsappClicks: Int = 0,
+    @Json(name = "seller_avg_rating") val sellerAvgRating: Double = 0.0,
+    @Json(name = "seller_review_count") val sellerReviewCount: Int = 0,
     @Json(name = "is_active") val isActive: Boolean = true
 )
 
@@ -344,6 +346,46 @@ data class GenerateCodeResponseDto(
     val code: ActivationCodeDto? = null
 )
 
+data class VendorReviewDto(
+    val id: String = "",
+    @Json(name = "vendor_id") val vendorId: String = "",
+    @Json(name = "reviewer_id") val reviewerId: String = "",
+    @Json(name = "reviewer_name") val reviewerName: String = "",
+    val rating: Int = 5,
+    val comment: String = "",
+    @Json(name = "created_at") val createdAt: String = "",
+    @Json(name = "updated_at") val updatedAt: String = ""
+)
+
+data class VendorReviewsResponseDto(
+    @Json(name = "vendor_id") val vendorId: String = "",
+    @Json(name = "average_rating") val averageRating: Double = 0.0,
+    @Json(name = "review_count") val reviewCount: Int = 0,
+    val reviews: List<VendorReviewDto> = emptyList()
+)
+
+data class SubmitReviewRequestDto(
+    val rating: Int,
+    val comment: String = ""
+)
+
+data class SubmitReviewResponseDto(
+    val message: String? = null,
+    val review: VendorReviewDto? = null,
+    @Json(name = "average_rating") val averageRating: Double = 0.0,
+    @Json(name = "review_count") val reviewCount: Int = 0
+)
+
+data class AnnouncementDto(
+    val id: String = "",
+    val message: String = "",
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+data class ActiveAnnouncementResponseDto(
+    val announcement: AnnouncementDto? = null
+)
+
 interface FasoGrosApiService {
     @GET("health")
     suspend fun checkHealth(): HealthDto
@@ -500,6 +542,20 @@ interface FasoGrosApiService {
 
     @DELETE("admin/codes/{id}")
     suspend fun deleteActivationCode(@Path("id") id: String): MessageResponseDto
+
+    // Vendor reviews (1-5 stars)
+    @GET("vendors/{id}/reviews")
+    suspend fun getVendorReviews(@Path("id") vendorId: String): VendorReviewsResponseDto
+
+    @POST("vendors/{id}/reviews")
+    suspend fun submitVendorReview(
+        @Path("id") vendorId: String,
+        @Body body: SubmitReviewRequestDto
+    ): SubmitReviewResponseDto
+
+    // Global announcement banner
+    @GET("announcements/active")
+    suspend fun getActiveAnnouncement(): ActiveAnnouncementResponseDto
 }
 
 object ApiClientFactory {

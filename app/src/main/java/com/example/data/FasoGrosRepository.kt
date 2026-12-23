@@ -43,8 +43,11 @@ import com.example.data.remote.RedeemCodeRequestDto
 import com.example.data.remote.RegisterRequestDto
 import com.example.data.remote.ResolveDisputeRequestDto
 import com.example.data.remote.ShipOrderRequestDto
+import com.example.data.remote.SubmitReviewRequestDto
+import com.example.data.remote.SubmitReviewResponseDto
 import com.example.data.remote.UpdateProductRequestDto
 import com.example.data.remote.UserDto
+import com.example.data.remote.VendorReviewsResponseDto
 import com.example.data.remote.VerifyWholesalerRequestDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -314,27 +317,38 @@ class FasoGrosRepository(
     }
 
     suspend fun uploadCompressedImage(uri: Uri): AppResult<String> = withContext(Dispatchers.IO) {
-        try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
-                val raw = BitmapFactory.decodeStream(stream)
-                    ?: return@withContext AppResult.Error("Format d'image non pris en charge.")
-                val maxSide = 800
-                val scale = minOf(1f, maxSide.toFloat() / maxOf(raw.width, raw.height))
-                val resized = if (scale < 1f) {
-                    Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true)
-                } else raw
-                ByteArrayOutputStream().use { out ->
-                    resized.compress(Bitmap.CompressFormat.JPEG, 75, out)
-                    out.toByteArray()
-                }
-            } ?: return@withContext AppResult.Error("Impossible de lire la photo sélectionnée.")
+        val dataUri = compressImageToDataUri(context, uri, maxSide = 800, quality = 75)
+            ?: return@withContext AppResult.Error("Impossible de lire ou compresser la photo sélectionnée.")
+        AppResult.Success(dataUri)
+    }
 
-            val body = bytes.toRequestBody("image/jpeg".toMediaType())
-            val part = MultipartBody.Part.createFormData("image", "product.jpg", body)
-            val res = api.uploadProductImage(part)
-            AppResult.Success(res.imageUrl)
+    suspend fun fetchVendorReviews(vendorId: String): AppResult<VendorReviewsResponseDto> = withContext(Dispatchers.IO) {
+        try {
+            AppResult.Success(api.getVendorReviews(vendorId))
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun submitVendorReview(
+        vendorId: String,
+        rating: Int,
+        comment: String
+    ): AppResult<SubmitReviewResponseDto> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.submitVendorReview(vendorId, SubmitReviewRequestDto(rating = rating, comment = comment))
+            refreshAll()
+            AppResult.Success(res, res.message ?: "Merci ! Votre avis a été enregistré.")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun fetchActiveAnnouncement(): String? = withContext(Dispatchers.IO) {
+        try {
+            api.getActiveAnnouncement().announcement?.message?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -733,6 +747,8 @@ class FasoGrosRepository(
         isBoosted = isBoosted,
         viewsCount = viewsCount,
         whatsappClicks = whatsappClicks,
+        sellerAvgRating = sellerAvgRating,
+        sellerReviewCount = sellerReviewCount,
         isActive = isActive
     )
 }

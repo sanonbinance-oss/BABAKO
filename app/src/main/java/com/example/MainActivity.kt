@@ -139,6 +139,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val showFavorites by vm.showFavoritesSheet.collectAsStateWithLifecycle()
     val showOrders by vm.showOrdersSheet.collectAsStateWithLifecycle()
     val showPublish by vm.showPublishSheet.collectAsStateWithLifecycle()
+    val vendorReviews by vm.vendorReviews.collectAsStateWithLifecycle()
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.CATALOG) }
@@ -276,6 +277,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onRoleFilterSelected = vm::updateRoleFilter,
                                 onCitySelected = vm::updateCity,
                                 onCategorySelected = vm::updateCategory,
+                                onToggleWholesaleOnly = vm::toggleWholesaleOnly,
                                 onSearchChanged = vm::updateSearchQuery,
                                 onRefresh = { vm.syncFromServer(silent = false) },
                                 onProductClick = { vm.openProductDetail(it) },
@@ -349,11 +351,14 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     sellerStore?.let { store ->
                         SellerStoreScreen(
                             seller = store,
+                            currentUserId = user.id,
+                            vendorReviews = vendorReviews,
                             allProducts = uiState.products,
                             favoriteIds = uiState.favoriteIds,
                             onBack = { vm.closeSellerStore() },
                             onProductClick = { vm.openProductDetail(it) },
-                            onToggleFavorite = vm::toggleFavorite
+                            onToggleFavorite = vm::toggleFavorite,
+                            onSubmitReview = vm::submitVendorReview
                         )
                     }
                 }
@@ -411,9 +416,12 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                     detailProduct?.let { product ->
                         ProductDetailScreen(
                             product = product,
+                            currentUserId = user.id,
+                            vendorReviews = vendorReviews,
                             isFavorite = uiState.favoriteIds.contains(product.id),
                             onToggleFavorite = { vm.toggleFavorite(product.id) },
                             onSellerClick = { vm.openSellerStore(it) },
+                            onSubmitReview = vm::submitVendorReview,
                             onWhatsappTracked = { vm.trackWhatsappClick(product.id) },
                             onDismiss = { vm.openProductDetail(null) },
                             onAddToCart = { p, qty -> vm.addToCart(p, qty) }

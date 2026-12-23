@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.babako.admin.data.ActivationCodeDto
+import com.babako.admin.data.AdminAnnouncementDto
 import com.babako.admin.data.AdminProductDto
 import com.babako.admin.data.AdminRepository
+import com.babako.admin.data.AdminReviewDto
 import com.babako.admin.data.AdminStatsDto
 import com.babako.admin.data.AdminUserDto
 import kotlinx.coroutines.async
@@ -31,6 +33,7 @@ val VOUCHER_PLAN_OPTIONS = listOf(
 data class AdminUiState(
     val isCheckingSession: Boolean = true,
     val isLoggedIn: Boolean = false,
+    val superAdminInitialized: Boolean = true,
     val adminName: String = "",
     val adminPhone: String = "",
     val darkMode: Boolean = false,
@@ -38,12 +41,15 @@ data class AdminUiState(
     val authError: String? = null,
     val isLoadingData: Boolean = false,
     val isGeneratingCode: Boolean = false,
+    val isPublishingAnnouncement: Boolean = false,
     val selectedPlan: VoucherPlanOption = VOUCHER_PLAN_OPTIONS.first(),
     val lastGeneratedCode: ActivationCodeDto? = null,
     val stats: AdminStatsDto = AdminStatsDto(),
     val codes: List<ActivationCodeDto> = emptyList(),
     val users: List<AdminUserDto> = emptyList(),
     val products: List<AdminProductDto> = emptyList(),
+    val reviews: List<AdminReviewDto> = emptyList(),
+    val announcements: List<AdminAnnouncementDto> = emptyList(),
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
     val busyId: String? = null,
@@ -89,6 +95,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     if (!wasLoggedIn) refreshAll()
                 }
+            }
+        }
+        viewModelScope.launch {
+            repository.checkSuperAdminInitialized().onSuccess { initialized ->
+                _state.update { it.copy(superAdminInitialized = initialized) }
             }
         }
     }
@@ -145,6 +156,38 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun initSuperAdmin(phone: String, password: String) {
+        if (password.length < 4) {
+            _state.update { it.copy(authError = "Choisissez un mot de passe ou code PIN d’au moins 4 caractères.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isLoggingIn = true, authError = null) }
+            repository.initSuperAdmin(phone, password)
+                .onSuccess { user ->
+                    _state.update {
+                        it.copy(
+                            isLoggingIn = false,
+                            isLoggedIn = true,
+                            superAdminInitialized = true,
+                            adminName = user.fullName.ifBlank { "Super Admin" },
+                            adminPhone = user.phone,
+                            feedbackMessage = "Compte Super-Admin initialisé !"
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isLoggingIn = false,
+                            authError = err.message ?: "Initialisation impossible."
+                        )
+                    }
+                }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch { repository.logout() }
     }
@@ -156,13 +199,17 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val codesDeferred = async { repository.fetchCodes() }
             val usersDeferred = async { repository.fetchUsers() }
             val productsDeferred = async { repository.fetchProducts() }
+            val reviewsDeferred = async { repository.fetchReviews() }
+            val announcementsDeferred = async { repository.fetchAnnouncements() }
 
             val statsRes = statsDeferred.await()
             val codesRes = codesDeferred.await()
             val usersRes = usersDeferred.await()
             val productsRes = productsDeferred.await()
+            val reviewsRes = reviewsDeferred.await()
+            val announcementsRes = announcementsDeferred.await()
 
-            val firstError = listOf(statsRes, codesRes, usersRes, productsRes)
+            val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes)
                 .firstOrNull { it.isFailure }
                 ?.exceptionOrNull()
                 ?.message
@@ -174,6 +221,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     codes = codesRes.getOrDefault(current.codes),
                     users = usersRes.getOrDefault(current.users),
                     products = productsRes.getOrDefault(current.products),
+                    reviews = reviewsRes.getOrDefault(current.reviews),
+                    announcements = announcementsRes.getOrDefault(current.announcements),
                     errorMessage = firstError,
                 )
             }
@@ -284,6 +333,73 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _state.update {
                         it.copy(busyId = null, errorMessage = err.message ?: "Suppression impossible.")
+                    }
+                }
+        }
+    }
+
+    fun deleteReview(reviewId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = reviewId, errorMessage = null, feedbackMessage = null) }
+            repository.deleteReview(reviewId)
+                .onSuccess { msg ->
+                    _state.update { current ->
+                        current.copy(
+                            busyId = null,
+                            reviews = current.reviews.filterNot { it.id == reviewId },
+                            feedbackMessage = msg.ifBlank { "Avis supprimé." },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Suppression impossible.")
+                    }
+                }
+        }
+    }
+
+    fun publishAnnouncement(message: String) {
+        val clean = message.trim()
+        if (clean.length < 3) {
+            _state.update { it.copy(errorMessage = "Saisissez une annonce d'au moins 3 caractères.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isPublishingAnnouncement = true, errorMessage = null, feedbackMessage = null) }
+            repository.publishAnnouncement(clean)
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            isPublishingAnnouncement = false,
+                            feedbackMessage = res.message.ifBlank { "Annonce publiée !" },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isPublishingAnnouncement = false,
+                            errorMessage = err.message ?: "Publication impossible.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deactivateAnnouncement(id: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = id, errorMessage = null, feedbackMessage = null) }
+            repository.deactivateAnnouncement(id)
+                .onSuccess { msg ->
+                    _state.update { it.copy(busyId = null, feedbackMessage = msg.ifBlank { "Annonce retirée." }) }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Action impossible.")
                     }
                 }
         }

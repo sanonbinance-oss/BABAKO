@@ -88,6 +88,7 @@ import com.example.ui.FasoUiState
 import com.example.ui.components.ProductGridShimmer
 import com.example.ui.components.ProductNetworkImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.StarRatingBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.AmberDark
 import com.example.ui.theme.AmberSoft
@@ -105,6 +106,7 @@ fun CatalogScreen(
     onRoleFilterSelected: (String) -> Unit,
     onCitySelected: (String) -> Unit,
     onCategorySelected: (String) -> Unit,
+    onToggleWholesaleOnly: () -> Unit,
     onSearchChanged: (String) -> Unit,
     onRefresh: () -> Unit,
     onProductClick: (ProductEntity) -> Unit,
@@ -276,6 +278,39 @@ fun CatalogScreen(
                 }
             }
 
+            // Global Admin Announcement Banner
+            uiState.activeAnnouncement?.let { msg ->
+                item {
+                    Surface(
+                        color = AmberSoft,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("global_announcement_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                tint = AmberDark,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF78350F)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Promo Banner Carousel (Bento style)
             item {
                 LazyRow(
@@ -374,6 +409,31 @@ fun CatalogScreen(
                                 shape = RoundedCornerShape(999.dp)
                             )
                         }
+                        item {
+                            FilterChip(
+                                selected = uiState.wholesaleOnly,
+                                onClick = onToggleWholesaleOnly,
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.LocalOffer,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = { Text("Prix Grossistes", style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberAccent,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White,
+                                    containerColor = AmberSoft,
+                                    labelColor = AmberDark,
+                                    iconColor = AmberDark
+                                ),
+                                border = null,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("wholesale_only_chip")
+                            )
+                        }
                     }
                     if (!uiState.isSyncing && uiState.filteredProducts.isNotEmpty()) {
                         Spacer(Modifier.width(8.dp))
@@ -382,6 +442,60 @@ fun CatalogScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // Recently Viewed horizontal row
+            if (uiState.recentlyViewedProducts.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Récemment consultés",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(uiState.recentlyViewedProducts, key = { "recent_${it.id}" }) { recent ->
+                                Surface(
+                                    onClick = { onProductClick(recent) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.width(126.dp)
+                                ) {
+                                    Column {
+                                        ProductNetworkImage(
+                                            imageUrl = recent.imageUrl,
+                                            contentDescription = recent.title,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(86.dp)
+                                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                        )
+                                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = recent.title,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatFcfa(recent.unitPrice),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -725,6 +839,13 @@ fun BentoProductCard(
                         }
                     }
                 }
+
+                // Vendor average star rating
+                StarRatingBadge(
+                    averageRating = product.sellerAvgRating,
+                    reviewCount = product.sellerReviewCount,
+                    compact = true
+                )
 
                 // Clickable seller store name + city
                 Row(

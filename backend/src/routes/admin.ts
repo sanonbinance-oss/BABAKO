@@ -14,10 +14,17 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
       `SELECT u.id, u.full_name, u.phone, u.city, u.role, u.is_verified,
               u.subscription_tier, u.subscription_status, u.subscription_plan,
               u.subscription_expires_at, u.rfq_credits, u.wallet_balance, u.created_at,
-              COUNT(p.id)::int AS products_count
+              COUNT(DISTINCT p.id)::int AS products_count,
+              COALESCE(vr.avg_rating, 0)::float AS avg_rating,
+              COALESCE(vr.review_count, 0)::int AS review_count
        FROM users u
        LEFT JOIN products p ON p.seller_id = u.id
-       GROUP BY u.id
+       LEFT JOIN (
+         SELECT vendor_id, ROUND(AVG(rating)::numeric, 1) AS avg_rating, COUNT(*)::int AS review_count
+         FROM vendor_reviews
+         GROUP BY vendor_id
+       ) vr ON vr.vendor_id = u.id
+       GROUP BY u.id, vr.avg_rating, vr.review_count
        ORDER BY u.created_at DESC`
     );
     const now = Date.now();
@@ -38,6 +45,8 @@ adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
         subscription_tier: effectiveStatus === 'active' && !expiredByDate ? 'pro' : 'free',
         days_remaining: daysRemaining,
         products_count: Number(u.products_count || 0),
+        avg_rating: Number(u.avg_rating || 0),
+        review_count: Number(u.review_count || 0),
       };
     });
     res.json(rows);
@@ -422,7 +431,7 @@ adminRouter.post('/resolve-dispute/:orderId', async (req: AuthRequest, res: Resp
 // Statistiques de revenus & indicateurs plateforme
 adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
   try {
-    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes] = await Promise.all([
+    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes, voucherRevRes, expiringRes, reviewsCountRes] = await Promise.all([
       pool.query(
         `SELECT
            COALESCE(SUM(CASE WHEN entry_type = 'platform_commission' THEN amount_fcfa ELSE 0 END), 0)::bigint AS commissions_fcfa,
@@ -447,17 +456,59 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       ),
       pool.query(`SELECT COUNT(*)::int AS open_disputes FROM orders WHERE escrow_status = 'disputed'`),
       pool.query(`SELECT COUNT(*)::int AS active_products FROM products WHERE is_active = TRUE`),
+      pool.query(
+        `SELECT COALESCE(SUM(
+           CASE
+             WHEN duration_days >= 365 THEN 15000
+             WHEN duration_days >= 180 THEN 9000
+             WHEN duration_days >= 90 THEN 5000
+             ELSE 2000
+           END
+         ), 0)::bigint AS voucher_revenue_fcfa
+         FROM activation_codes WHERE is_used = TRUE`
+      ),
+      pool.query(
+        `SELECT id, full_name, phone, city, role, subscription_plan, subscription_status, subscription_expires_at
+         FROM users
+         WHERE role IN ('merchant', 'wholesaler')
+           AND subscription_status IN ('active', 'trial')
+           AND subscription_expires_at IS NOT NULL
+           AND subscription_expires_at > CURRENT_TIMESTAMP
+           AND subscription_expires_at <= CURRENT_TIMESTAMP + INTERVAL '3 days'
+         ORDER BY subscription_expires_at ASC
+         LIMIT 50`
+      ),
+      pool.query(`SELECT COUNT(*)::int AS total_reviews FROM vendor_reviews`),
     ]);
 
     const r = revenueRes.rows[0];
-    const totalRevenue =
+    const ledgerRevenue =
       Number(r.commissions_fcfa) +
       Number(r.subscriptions_fcfa) +
       Number(r.boosts_fcfa) +
       Number(r.rfq_credits_fcfa);
+    const voucherRevenue = Number(voucherRevRes.rows[0]?.voucher_revenue_fcfa || 0);
+    const activeSubs = Number(usersRes.rows[0].active_subscriptions || 0);
+    const estimatedRevenue = Math.max(ledgerRevenue + voucherRevenue, activeSubs * 2000);
+    const now = Date.now();
+    const expiringSoonUsers = expiringRes.rows.map((u) => {
+      const ms = new Date(String(u.subscription_expires_at)).getTime() - now;
+      return {
+        id: u.id,
+        full_name: u.full_name,
+        phone: u.phone,
+        city: u.city,
+        role: u.role,
+        subscription_plan: u.subscription_plan || 'trial',
+        subscription_status: u.subscription_status,
+        subscription_expires_at: u.subscription_expires_at,
+        days_remaining: Math.max(1, Math.ceil(ms / 86_400_000)),
+      };
+    });
 
     res.json({
-      total_revenue_fcfa: totalRevenue,
+      total_revenue_fcfa: ledgerRevenue,
+      estimated_revenue_fcfa: estimatedRevenue,
       commissions_fcfa: Number(r.commissions_fcfa),
       subscriptions_fcfa: Number(r.subscriptions_fcfa),
       boosts_fcfa: Number(r.boosts_fcfa),
@@ -465,16 +516,116 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       total_users: usersRes.rows[0].total_users,
       pending_wholesalers: usersRes.rows[0].pending_wholesalers,
       pro_users: usersRes.rows[0].pro_users,
-      active_subscriptions: usersRes.rows[0].active_subscriptions,
+      active_subscriptions: activeSubs,
       trial_subscriptions: usersRes.rows[0].trial_subscriptions,
       expired_subscriptions: usersRes.rows[0].expired_subscriptions,
       active_products: productsRes.rows[0].active_products,
       total_orders: ordersRes.rows[0].total_orders,
+      total_reviews: Number(reviewsCountRes.rows[0]?.total_reviews || 0),
       escrow_held_fcfa: Number(ordersRes.rows[0].escrow_held_fcfa),
       open_disputes: disputesRes.rows[0].open_disputes,
+      expiring_soon_users: expiringSoonUsers,
     });
   } catch (err) {
     console.error('Admin stats error:', err);
     res.status(500).json({ error: 'Erreur calcul des statistiques.' });
+  }
+});
+
+// Modération des avis clients
+adminRouter.get('/reviews', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT r.id, r.vendor_id, r.reviewer_id, r.reviewer_name, r.rating, r.comment, r.created_at,
+              v.full_name AS vendor_name, v.phone AS vendor_phone
+       FROM vendor_reviews r
+       JOIN users v ON v.id = r.vendor_id
+       ORDER BY r.updated_at DESC
+       LIMIT 200`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Admin reviews list error:', err);
+    res.status(500).json({ error: 'Erreur chargement des avis.' });
+  }
+});
+
+adminRouter.delete('/reviews/:reviewId', async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `DELETE FROM vendor_reviews WHERE id = $1 RETURNING id`,
+      [req.params.reviewId]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Avis introuvable.' });
+      return;
+    }
+    res.json({ message: 'Avis supprimé avec succès.' });
+  } catch (err) {
+    console.error('Admin delete review error:', err);
+    res.status(500).json({ error: 'Erreur suppression de l’avis.' });
+  }
+});
+
+// Gestion des annonces globales affichées sur l'accueil BABAKO
+adminRouter.get('/announcements', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, message, is_active, created_at
+       FROM app_announcements
+       ORDER BY created_at DESC
+       LIMIT 20`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Admin announcements list error:', err);
+    res.status(500).json({ error: 'Erreur chargement des annonces.' });
+  }
+});
+
+adminRouter.post('/announcements', async (req: AuthRequest, res: Response) => {
+  const message = String(req.body?.message || '').trim().slice(0, 300);
+  if (message.length < 3) {
+    res.status(400).json({ error: 'Saisissez un message d’annonce (au moins 3 caractères).' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`UPDATE app_announcements SET is_active = FALSE WHERE is_active = TRUE`);
+    const inserted = await client.query(
+      `INSERT INTO app_announcements (message, is_active, created_by_user_id)
+       VALUES ($1, TRUE, $2)
+       RETURNING id, message, is_active, created_at`,
+      [message, req.user!.userId]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({
+      message: 'Annonce globale publiée sur l’accueil de tous les utilisateurs !',
+      announcement: inserted.rows[0],
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Admin create announcement error:', err);
+    res.status(500).json({ error: 'Erreur publication de l’annonce.' });
+  } finally {
+    client.release();
+  }
+});
+
+adminRouter.delete('/announcements/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `UPDATE app_announcements SET is_active = FALSE WHERE id = $1 RETURNING id`,
+      [req.params.id]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Annonce introuvable.' });
+      return;
+    }
+    res.json({ message: 'Annonce retirée de l’accueil.' });
+  } catch (err) {
+    console.error('Admin delete announcement error:', err);
+    res.status(500).json({ error: 'Erreur retrait de l’annonce.' });
   }
 });

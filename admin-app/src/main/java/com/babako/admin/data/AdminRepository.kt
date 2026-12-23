@@ -129,6 +129,22 @@ class AdminRepository(private val context: Context) {
         res.user
     }
 
+    suspend fun checkSuperAdminInitialized(): Result<Boolean> = safeCall {
+        api.getSuperAdminStatus().initialized
+    }
+
+    suspend fun initSuperAdmin(phone: String, password: String): Result<AdminAuthUserDto> = safeCall {
+        val normalized = normalizePhone(phone)
+        val res = api.initSuperAdmin(InitSuperAdminRequestDto(phone = normalized, password = password))
+        cachedToken = res.token
+        context.adminDataStore.edit { prefs ->
+            prefs[keyToken] = res.token
+            prefs[keyName] = res.user.fullName.ifBlank { "Super Admin" }
+            prefs[keyPhone] = res.user.phone
+        }
+        res.user
+    }
+
     suspend fun logout() {
         cachedToken = null
         context.adminDataStore.edit { prefs ->
@@ -163,6 +179,24 @@ class AdminRepository(private val context: Context) {
 
     suspend fun deleteProduct(productId: String): Result<String> = safeCall {
         api.deleteProduct(productId).message
+    }
+
+    suspend fun fetchReviews(): Result<List<AdminReviewDto>> = safeCall { api.getReviews() }
+
+    suspend fun deleteReview(reviewId: String): Result<String> = safeCall {
+        api.deleteReview(reviewId).message
+    }
+
+    suspend fun fetchAnnouncements(): Result<List<AdminAnnouncementDto>> = safeCall {
+        api.getAnnouncements()
+    }
+
+    suspend fun publishAnnouncement(message: String): Result<CreateAnnouncementResponseDto> = safeCall {
+        api.createAnnouncement(CreateAnnouncementRequestDto(message.trim()))
+    }
+
+    suspend fun deactivateAnnouncement(id: String): Result<String> = safeCall {
+        api.deleteAnnouncement(id).message
     }
 
     private fun normalizePhone(raw: String): String {

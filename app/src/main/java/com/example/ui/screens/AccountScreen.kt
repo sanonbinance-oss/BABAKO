@@ -659,12 +659,19 @@ fun AccountScreen(
                                                     }
                                                 }
                                             }
-                                            CompactOutlinedButton(
-                                                text = "+10",
-                                                onClick = { onUpdateStock(p.id, p.stockQty + 10) },
-                                                borderColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.primary
-                                            )
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val inStock = p.isActive && p.stockQty > 0
+                                                CompactOutlinedButton(
+                                                    text = if (inStock) "En stock" else "Épuisé",
+                                                    onClick = { onUpdateStock(p.id, if (inStock) 0 else 10) },
+                                                    borderColor = if (inStock) VerifiedGreen else FasoRed,
+                                                    contentColor = if (inStock) VerifiedGreen else FasoRed,
+                                                    testTag = "toggle_stock_${p.id}"
+                                                )
+                                            }
                                         }
                                     }
                                 }

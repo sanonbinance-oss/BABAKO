@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                             AdminLoginScreen(
                                 state = state,
                                 onLogin = vm::login,
+                                onInitSuperAdmin = vm::initSuperAdmin,
                                 onClearError = vm::clearAuthError,
                                 onToggleDarkMode = vm::toggleDarkMode,
                             )
@@ -57,6 +58,9 @@ class MainActivity : ComponentActivity() {
                                 onUpdateSubscription = vm::updateUserSubscription,
                                 onToggleProduct = vm::toggleProductVisibility,
                                 onDeleteProduct = vm::deleteProduct,
+                                onDeleteReview = vm::deleteReview,
+                                onPublishAnnouncement = vm::publishAnnouncement,
+                                onDeactivateAnnouncement = vm::deactivateAnnouncement,
                                 onClearFeedback = vm::clearFeedback,
                             )
                         }

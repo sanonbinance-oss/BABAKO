@@ -62,9 +62,16 @@ import com.example.data.local.ProductEntity
 import com.example.data.openPhoneDialer
 import com.example.data.openWhatsAppChat
 import com.example.data.shareTextMessage
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.runtime.mutableStateOf
+import com.example.data.remote.VendorReviewsResponseDto
+import com.example.data.shareWhatsAppStatusPoster
 import com.example.ui.components.ProductNetworkImage
 import com.example.ui.components.QuantityStepper
+import com.example.ui.components.RateVendorDialog
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.StarRatingBadge
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.AmberDark
@@ -77,9 +84,12 @@ import com.example.ui.theme.WhatsAppInk
 @Composable
 fun ProductDetailScreen(
     product: ProductEntity,
+    currentUserId: String?,
+    vendorReviews: VendorReviewsResponseDto?,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onSellerClick: (ProductEntity) -> Unit,
+    onSubmitReview: (vendorId: String, rating: Int, comment: String) -> Unit,
     onWhatsappTracked: () -> Unit,
     onDismiss: () -> Unit,
     onAddToCart: (ProductEntity, Int) -> Unit,
@@ -89,6 +99,10 @@ fun ProductDetailScreen(
 
     val context = LocalContext.current
     var quantity by remember(product.id) { mutableIntStateOf(1) }
+    var showRateDialog by remember { mutableStateOf(false) }
+    val displayAvgRating = if (vendorReviews?.vendorId == product.sellerId) vendorReviews.averageRating else product.sellerAvgRating
+    val displayReviewCount = if (vendorReviews?.vendorId == product.sellerId) vendorReviews.reviewCount else product.sellerReviewCount
+    val canRateSeller = currentUserId != null && currentUserId != product.sellerId
     val hasWholesale = product.wholesalePrice != null && product.wholesalePrice > 0 && product.moq > 0
     val wholesaleApplied = hasWholesale && quantity >= product.moq
     val activeUnitPrice = if (wholesaleApplied) product.wholesalePrice!! else product.unitPrice
@@ -222,11 +236,15 @@ fun ProductDetailScreen(
                     if (product.sellerVerified) VerifiedBadge()
                 }
 
-                // Product Title
+                // Product Title + Vendor Rating
                 Text(
                     text = product.title,
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
+                )
+                StarRatingBadge(
+                    averageRating = displayAvgRating,
+                    reviewCount = displayReviewCount
                 )
 
                 // Pricing Card (Retail + Amber Wholesale)
@@ -371,12 +389,18 @@ fun ProductDetailScreen(
                     }
                 }
 
-                // Viral Share to WhatsApp Status Button
+                // Viral Branded Poster Generator for WhatsApp Status
                 Card(
-                    onClick = { shareTextMessage(context, shareSummary) },
+                    onClick = {
+                        val ok = shareWhatsAppStatusPoster(context, product)
+                        if (!ok) {
+                            Toast.makeText(context, "Impossible de générer l'affiche, partage texte ouvert.", Toast.LENGTH_SHORT).show()
+                            shareTextMessage(context, shareSummary)
+                        }
+                    },
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, WhatsAppBrand.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("detail_share_status_card")
@@ -399,12 +423,12 @@ fun ProductDetailScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Partager sur Statut WhatsApp",
+                                text = "Créer une affiche pour Statut WhatsApp",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Envoyez le prix détail/gros et la ville à vos contacts",
+                                text = "Image avec photo, prix détail/gros, note vendeur et logo BABAKO",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -484,6 +508,22 @@ fun ProductDetailScreen(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+
+                if (canRateSeller) {
+                    OutlinedButton(
+                        onClick = { showRateDialog = true },
+                        border = BorderStroke(1.dp, AmberAccent),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("detail_rate_vendor_button")
+                    ) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Noter ce commerçant", color = AmberDark, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -575,5 +615,16 @@ fun ProductDetailScreen(
                 }
             }
         }
+    }
+
+    if (showRateDialog) {
+        RateVendorDialog(
+            vendorName = product.sellerName.ifBlank { "ce commerçant" },
+            onDismiss = { showRateDialog = false },
+            onSubmit = { rating, comment ->
+                onSubmitReview(product.sellerId, rating, comment)
+                showRateDialog = false
+            }
+        )
     }
 }

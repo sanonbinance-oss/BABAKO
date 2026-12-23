@@ -15,6 +15,7 @@ import {
   UserRole,
   isFounderPhone,
   isSafeHttpUrl,
+  isSafeImageUrl,
   normalizePhone,
   optionalAuth,
   requireAuth,
@@ -76,7 +77,7 @@ app.use(
 
 app.use(
   express.json({
-    limit: '2mb',
+    limit: '10mb',
     verify: (req, _res, buf) => {
       (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
     },
@@ -215,6 +216,27 @@ async function ensureSchemaMigrations(): Promise<void> {
        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
      )`,
     `CREATE INDEX IF NOT EXISTS idx_activation_codes_used ON activation_codes(is_used, created_at DESC)`,
+    `ALTER TABLE products ALTER COLUMN image_url TYPE TEXT`,
+    `CREATE TABLE IF NOT EXISTS vendor_reviews (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       vendor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       reviewer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       reviewer_name VARCHAR(120) NOT NULL,
+       rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+       comment TEXT NOT NULL DEFAULT '',
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       UNIQUE (vendor_id, reviewer_id)
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_vendor_reviews_vendor ON vendor_reviews(vendor_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS app_announcements (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       message TEXT NOT NULL,
+       is_active BOOLEAN NOT NULL DEFAULT TRUE,
+       created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_app_announcements_active ON app_announcements(is_active, created_at DESC)`,
   ];
 
   for (const sql of statements) {
@@ -416,6 +438,72 @@ app.post('/api/auth/login', async (req, res: Response) => {
   }
 });
 
+// Vérifie si le compte Super-Admin (+22607452674) est déjà initialisé en base
+app.get('/api/auth/super-admin-status', async (_req, res: Response) => {
+  try {
+    const founderDigits = normalizePhone(process.env.SUPER_ADMIN_PHONE || '+22607452674').replace(/\D/g, '');
+    const last8 = founderDigits.slice(-8);
+    const result = await pool.query(
+      `SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $1 LIMIT 1`,
+      [last8]
+    );
+    res.json({ initialized: result.rows.length > 0 });
+  } catch (err) {
+    console.error('super-admin-status error:', err);
+    res.status(500).json({ error: 'Impossible de vérifier le statut Super-Admin.' });
+  }
+});
+
+// Initialisation unique et sécurisée du compte Super-Admin si inexistant
+app.post('/api/auth/init-super-admin', async (req, res: Response) => {
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const cleanPhone = normalizePhone(String(body.phone ?? process.env.SUPER_ADMIN_PHONE ?? '+22607452674'));
+  const cleanPass = String(body.password ?? '');
+  const cleanName = String(body.full_name ?? 'Super Admin BABAKO').trim() || 'Super Admin BABAKO';
+
+  if (!isFounderPhone(cleanPhone)) {
+    res.status(403).json({ error: 'Seul le numéro Super-Admin (+22607452674) peut être initialisé ici.' });
+    return;
+  }
+  if (cleanPass.length < 4) {
+    res.status(400).json({ error: 'Choisissez un mot de passe ou code PIN d’au moins 4 caractères.' });
+    return;
+  }
+
+  const last8 = cleanPhone.replace(/\D/g, '').slice(-8);
+  try {
+    const existing = await pool.query(
+      `SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $1 LIMIT 1`,
+      [last8]
+    );
+    if (existing.rows.length > 0) {
+      res.status(409).json({
+        error: 'Le compte Super-Admin (+22607452674) existe déjà. Connectez-vous avec le mot de passe ou code PIN de votre compte BABAKO.',
+      });
+      return;
+    }
+
+    const hash = await bcrypt.hash(cleanPass, 12);
+    const inserted = await pool.query(
+      `INSERT INTO users (
+         full_name, phone, password_hash, city, role, is_verified,
+         subscription_tier, subscription_status, subscription_plan
+       )
+       VALUES ($1, $2, $3, 'Ouagadougou', 'super_admin', TRUE, 'pro', 'active', '1 An')
+       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier,
+                 subscription_status, subscription_plan, subscription_expires_at,
+                 rfq_credits, wallet_balance, created_at`,
+      [cleanName.slice(0, 120), '+22607452674', hash]
+    );
+    const user = inserted.rows[0];
+    const token = signToken({ userId: user.id, role: 'super_admin', phone: user.phone });
+    res.status(201).json({ token, user: publicUser(user), message: 'Compte Super-Admin initialisé avec succès !' });
+  } catch (err) {
+    console.error('init-super-admin error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’initialisation du compte Super-Admin.' });
+  }
+});
+
 app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const result = await pool.query(
@@ -473,8 +561,15 @@ app.delete('/api/users/me', requireAuth, async (req: AuthRequest, res: Response)
 // ====================================================================
 app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) => {
   const { city, category, search, role } = req.query;
-  const conditions: string[] = ['p.is_active = TRUE'];
+  const conditions: string[] = [];
   const params: unknown[] = [];
+
+  if (req.user?.userId) {
+    params.push(req.user.userId);
+    conditions.push(`(p.is_active = TRUE OR p.seller_id = $${params.length})`);
+  } else {
+    conditions.push('p.is_active = TRUE');
+  }
 
   if (city && typeof city === 'string' && city !== 'Toutes' && city !== 'Tout le Burkina') {
     params.push(`%${city.trim().toLowerCase()}%`);
@@ -508,9 +603,16 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
               END AS seller_subscription_status,
               u.subscription_expires_at AS seller_subscription_expires_at,
               (u.role = 'super_admin' OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) AS seller_verified,
-              COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone
+              COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone,
+              COALESCE(vr.avg_rating, 0)::float AS seller_avg_rating,
+              COALESCE(vr.review_count, 0)::int AS seller_review_count
        FROM products p
        JOIN users u ON u.id = p.seller_id
+       LEFT JOIN (
+         SELECT vendor_id, ROUND(AVG(rating)::numeric, 1) AS avg_rating, COUNT(*)::int AS review_count
+         FROM vendor_reviews
+         GROUP BY vendor_id
+       ) vr ON vr.vendor_id = p.seller_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY (p.is_boosted AND (p.boost_expires_at IS NULL OR p.boost_expires_at > CURRENT_TIMESTAMP)) DESC,
                 (u.role = 'super_admin' OR (u.subscription_status = 'active' AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > CURRENT_TIMESTAMP))) DESC,
@@ -521,6 +623,8 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
       ...row,
       whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
       seller_verified: Boolean(row.seller_verified),
+      seller_avg_rating: Number(row.seller_avg_rating || 0),
+      seller_review_count: Number(row.seller_review_count || 0),
       wholesale_price: row.wholesale_price ? Number(row.wholesale_price) : null,
       moq: Number(row.moq || 1),
     }));
@@ -547,8 +651,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     res.status(400).json({ error: 'Nom, catégorie, prix et stock valides requis.' });
     return;
   }
-  if (image_url && !isSafeHttpUrl(String(image_url))) {
-    res.status(400).json({ error: 'URL image invalide.' });
+  if (image_url && !isSafeImageUrl(String(image_url))) {
+    res.status(400).json({ error: 'Format photo invalide (JPEG, PNG ou WebP uniquement, max 4 Mo).' });
     return;
   }
 
@@ -1340,6 +1444,122 @@ app.post('/api/subscriptions/redeem', requireAuth, async (req: AuthRequest, res:
     res.status(500).json({ error: 'Erreur lors de l’activation du code. Réessayez.' });
   } finally {
     client.release();
+  }
+});
+
+// ====================================================================
+// NOTATION & AVIS COMMERÇANTS (1 à 5 ★) + ANNONCES GLOBALES
+// ====================================================================
+app.get('/api/vendors/:id/reviews', async (req: Request, res: Response) => {
+  const vendorId = String(req.params.id || '').trim();
+  if (!vendorId) {
+    res.status(400).json({ error: 'Identifiant commerçant requis.' });
+    return;
+  }
+  try {
+    const [summaryRes, listRes] = await Promise.all([
+      pool.query(
+        `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS avg_rating,
+                COUNT(*)::int AS review_count
+         FROM vendor_reviews WHERE vendor_id = $1`,
+        [vendorId]
+      ),
+      pool.query(
+        `SELECT id, vendor_id, reviewer_id, reviewer_name, rating, comment, created_at, updated_at
+         FROM vendor_reviews
+         WHERE vendor_id = $1
+         ORDER BY updated_at DESC
+         LIMIT 100`,
+        [vendorId]
+      ),
+    ]);
+    res.json({
+      vendor_id: vendorId,
+      average_rating: Number(summaryRes.rows[0]?.avg_rating || 0),
+      review_count: Number(summaryRes.rows[0]?.review_count || 0),
+      reviews: listRes.rows,
+    });
+  } catch (err) {
+    console.error('GET /api/vendors/:id/reviews error:', err);
+    res.status(500).json({ error: 'Impossible de charger les avis.' });
+  }
+});
+
+app.post('/api/vendors/:id/reviews', requireAuth, async (req: AuthRequest, res: Response) => {
+  const vendorId = String(req.params.id || '').trim();
+  const reviewerId = req.user!.userId;
+  const rating = Math.floor(Number(req.body?.rating || 0));
+  const comment = String(req.body?.comment || '').trim().slice(0, 500);
+
+  if (!vendorId) {
+    res.status(400).json({ error: 'Commerçant introuvable.' });
+    return;
+  }
+  if (vendorId === reviewerId) {
+    res.status(403).json({ error: 'Vous ne pouvez pas noter votre propre boutique.' });
+    return;
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ error: 'Veuillez sélectionner une note entre 1 et 5 étoiles.' });
+    return;
+  }
+
+  try {
+    const [vendorCheck, reviewerRow] = await Promise.all([
+      pool.query(`SELECT id FROM users WHERE id = $1`, [vendorId]),
+      pool.query(`SELECT full_name FROM users WHERE id = $1`, [reviewerId]),
+    ]);
+    if (vendorCheck.rows.length === 0) {
+      res.status(404).json({ error: 'Commerçant introuvable.' });
+      return;
+    }
+    const reviewerName = String(reviewerRow.rows[0]?.full_name || 'Client BABAKO').slice(0, 120);
+
+    const saved = await pool.query(
+      `INSERT INTO vendor_reviews (vendor_id, reviewer_id, reviewer_name, rating, comment)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (vendor_id, reviewer_id)
+       DO UPDATE SET rating = EXCLUDED.rating,
+                     comment = EXCLUDED.comment,
+                     reviewer_name = EXCLUDED.reviewer_name,
+                     updated_at = CURRENT_TIMESTAMP
+       RETURNING id, vendor_id, reviewer_id, reviewer_name, rating, comment, created_at, updated_at`,
+      [vendorId, reviewerId, reviewerName, rating, comment]
+    );
+
+    const agg = await pool.query(
+      `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS avg_rating,
+              COUNT(*)::int AS review_count
+       FROM vendor_reviews WHERE vendor_id = $1`,
+      [vendorId]
+    );
+
+    res.status(200).json({
+      message: 'Merci ! Votre avis a été enregistré.',
+      review: saved.rows[0],
+      average_rating: Number(agg.rows[0]?.avg_rating || 0),
+      review_count: Number(agg.rows[0]?.review_count || 0),
+    });
+  } catch (err) {
+    console.error('POST /api/vendors/:id/reviews error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’enregistrement de votre avis.' });
+  }
+});
+
+// Annonce globale active affichée en haut de l'accueil
+app.get('/api/announcements/active', async (_req: Request, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, message, created_at
+       FROM app_announcements
+       WHERE is_active = TRUE
+       ORDER BY created_at DESC
+       LIMIT 1`
+    );
+    res.json({ announcement: result.rows[0] || null });
+  } catch (err) {
+    console.error('GET /api/announcements/active error:', err);
+    res.json({ announcement: null });
   }
 });
 

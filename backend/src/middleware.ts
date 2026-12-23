@@ -84,3 +84,11 @@ export function isSafeHttpUrl(url: string): boolean {
     return false;
   }
 }
+
+export function isSafeImageUrl(url: string): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return true;
+  if (isSafeHttpUrl(trimmed)) return true;
+  if (trimmed.length > 6_500_000) return false;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(trimmed);
+}

@@ -54,9 +54,16 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.FasoConstants
 import com.example.data.UserRole
+import com.example.data.decodeProductImageModel
 import com.example.data.formatFcfa
-import com.example.data.isValidHttpUrl
 import com.example.data.openWhatsAppChat
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import java.util.Locale
 import com.example.data.local.CartItemEntity
 import com.example.data.local.GroupOrderEntity
 import com.example.data.local.ProductEntity
@@ -91,9 +98,10 @@ fun ProductNetworkImage(
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    if (isValidHttpUrl(imageUrl)) {
+    val model = remember(imageUrl) { decodeProductImageModel(imageUrl) }
+    if (model != null) {
         AsyncImage(
-            model = imageUrl,
+            model = model,
             contentDescription = contentDescription,
             modifier = modifier.background(FasoSurfaceAlt),
             contentScale = ContentScale.Crop
@@ -111,6 +119,119 @@ fun ProductNetworkImage(
             )
         }
     }
+}
+
+@Composable
+fun StarRatingBadge(
+    averageRating: Double,
+    reviewCount: Int,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val starColor = Color(0xFFD97706)
+    val label = if (reviewCount > 0) {
+        val avg = String.format(Locale.US, "%.1f", averageRating)
+        if (compact) "$avg ($reviewCount)" else "$avg ($reviewCount avis)"
+    } else {
+        if (compact) "Nouveau" else "Aucun avis"
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = if (reviewCount > 0) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            contentDescription = "Note vendeur",
+            tint = starColor,
+            modifier = Modifier.size(if (compact) 13.dp else 16.dp)
+        )
+        Text(
+            text = label,
+            style = if (compact) MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+            else MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (reviewCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun RateVendorDialog(
+    vendorName: String,
+    initialRating: Int = 5,
+    onDismiss: () -> Unit,
+    onSubmit: (rating: Int, comment: String) -> Unit
+) {
+    var selectedRating by remember { mutableIntStateOf(initialRating.coerceIn(1, 5)) }
+    var comment by remember { mutableStateOf("") }
+    val gold = Color(0xFFF59E0B)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Noter $vendorName",
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Appuyez sur une étoile pour donner votre note (1 à 5) :",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (star in 1..5) {
+                        IconButton(
+                            onClick = { selectedRating = star },
+                            modifier = Modifier.testTag("rate_star_$star")
+                        ) {
+                            Icon(
+                                imageVector = if (star <= selectedRating) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = "$star étoile(s)",
+                                tint = if (star <= selectedRating) gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { if (it.length <= 400) comment = it },
+                    label = { Text("Votre avis (optionnel)") },
+                    placeholder = { Text("Ex. Livraison rapide à Bobo, produit conforme") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rate_comment_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(selectedRating, comment.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.testTag("rate_submit_button")
+            ) {
+                Text("Valider la note")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Annuler")
+            }
+        }
+    )
 }
 
 @Composable

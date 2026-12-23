@@ -43,6 +43,8 @@ data class ProductEntity(
     val isBoosted: Boolean,
     val viewsCount: Int = 0,
     val whatsappClicks: Int = 0,
+    val sellerAvgRating: Double = 0.0,
+    val sellerReviewCount: Int = 0,
     val isActive: Boolean
 )
 

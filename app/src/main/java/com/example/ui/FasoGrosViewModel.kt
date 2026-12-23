@@ -25,6 +25,7 @@ import com.example.data.remote.AdminStatsDto
 import com.example.data.remote.AdminUserDto
 import com.example.data.remote.ProductDto
 import com.example.data.remote.UserDto
+import com.example.data.remote.VendorReviewsResponseDto
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,7 +69,9 @@ data class SellerStoreInfo(
     val whatsappPhone: String,
     val sellerCity: String,
     val sellerRole: String,
-    val sellerVerified: Boolean
+    val sellerVerified: Boolean,
+    val sellerAvgRating: Double = 0.0,
+    val sellerReviewCount: Int = 0
 )
 
 data class FasoUiState(
@@ -86,7 +89,10 @@ data class FasoUiState(
     val selectedRoleFilter: String = "all",
     val selectedCity: String = FasoConstants.ALL_BURKINA,
     val selectedCategory: String = "Tout",
+    val wholesaleOnly: Boolean = false,
     val searchQuery: String = "",
+    val recentlyViewedProducts: List<ProductEntity> = emptyList(),
+    val activeAnnouncement: String? = null,
     val isSyncing: Boolean = true,
     val hasLoadedOnce: Boolean = false,
     val isAuthLoading: Boolean = false,
@@ -106,13 +112,16 @@ private data class CatalogFilter(
     val role: String = "all",
     val city: String = FasoConstants.ALL_BURKINA,
     val category: String = "Tout",
-    val query: String = ""
+    val query: String = "",
+    val wholesaleOnly: Boolean = false
 )
 
 private data class ExtrasBundle(
     val requests: List<BuyRequestEntity>,
     val favorites: Set<String>,
-    val darkMode: Boolean
+    val darkMode: Boolean,
+    val recentlyViewedIds: List<String>,
+    val announcement: String?
 )
 
 class FasoGrosViewModel(application: Application) : AndroidViewModel(application) {
@@ -122,7 +131,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _roleFilter = MutableStateFlow("all")
     private val _cityFilter = MutableStateFlow(FasoConstants.ALL_BURKINA)
     private val _categoryFilter = MutableStateFlow("Tout")
+    private val _wholesaleOnly = MutableStateFlow(false)
     private val _searchQuery = MutableStateFlow("")
+    private val _recentlyViewedIds = MutableStateFlow<List<String>>(emptyList())
+    private val _activeAnnouncement = MutableStateFlow<String?>(null)
     private val _isSyncing = MutableStateFlow(true)
     private val _hasLoadedOnce = MutableStateFlow(false)
     private val _isAuthLoading = MutableStateFlow(false)
@@ -130,6 +142,12 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _isRedeemingCode = MutableStateFlow(false)
     private val _redeemMessage = MutableStateFlow<String?>(null)
     private val _redeemError = MutableStateFlow<String?>(null)
+
+    private val _vendorReviews = MutableStateFlow<VendorReviewsResponseDto?>(null)
+    val vendorReviews: StateFlow<VendorReviewsResponseDto?> = _vendorReviews.asStateFlow()
+
+    private val _isSubmittingReview = MutableStateFlow(false)
+    val isSubmittingReview: StateFlow<Boolean> = _isSubmittingReview.asStateFlow()
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
     val events = _events.asSharedFlow()
@@ -155,8 +173,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _updateState = MutableStateFlow(UpdateDialogState())
     val updateState: StateFlow<UpdateDialogState> = _updateState.asStateFlow()
 
-    private val filters = combine(_roleFilter, _cityFilter, _categoryFilter, _searchQuery) { role, city, cat, q ->
-        CatalogFilter(role, city, cat, q)
+    private val filters = combine(_roleFilter, _cityFilter, _categoryFilter, _searchQuery, _wholesaleOnly) { role, city, cat, q, wsOnly ->
+        CatalogFilter(role, city, cat, q, wsOnly)
     }
 
     private val coreData = combine(
@@ -182,9 +200,11 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val extrasData = combine(
         repository.buyRequests,
         repository.favoriteIds,
-        repository.darkModeEnabled
-    ) { reqs, favs, dark ->
-        ExtrasBundle(reqs, favs, dark)
+        repository.darkModeEnabled,
+        _recentlyViewedIds,
+        _activeAnnouncement
+    ) { reqs, favs, dark, recentIds, announcement ->
+        ExtrasBundle(reqs, favs, dark, recentIds, announcement)
     }
 
     private val authFeedback = combine(
@@ -204,19 +224,23 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         authFeedback
     ) { core, meta, extras, filter, fb ->
         val q = filter.query.trim().lowercase()
-        val filtered = core.products.filter { p ->
+        val publicProducts = core.products.filter { it.isActive && it.stockQty > 0 }
+        val filtered = publicProducts.filter { p ->
             val matchRole = filter.role == "all" || p.sellerRole == filter.role
             val matchCity = filter.city == FasoConstants.ALL_BURKINA || filter.city == "Toutes" ||
                 p.sellerCity.contains(filter.city, ignoreCase = true)
             val matchCat = filter.category == "Tout" || p.category == filter.category
+            val matchWholesale = !filter.wholesaleOnly || (p.wholesalePrice != null && p.wholesalePrice > 0)
             val matchQ = q.isEmpty() ||
                 p.title.lowercase().contains(q) ||
                 p.description.lowercase().contains(q) ||
                 p.sellerName.lowercase().contains(q) ||
                 p.sellerCity.lowercase().contains(q) ||
                 p.category.lowercase().contains(q)
-            matchRole && matchCity && matchCat && matchQ
+            matchRole && matchCity && matchCat && matchWholesale && matchQ
         }
+        val productMap = publicProducts.associateBy { it.id }
+        val recentlyViewed = filter.let { extras.recentlyViewedIds.mapNotNull { id -> productMap[id] } }
         FasoUiState(
             currentUser = core.user,
             products = core.products,
@@ -232,7 +256,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             selectedRoleFilter = filter.role,
             selectedCity = filter.city,
             selectedCategory = filter.category,
+            wholesaleOnly = filter.wholesaleOnly,
             searchQuery = filter.query,
+            recentlyViewedProducts = recentlyViewed,
+            activeAnnouncement = extras.announcement,
             isSyncing = meta.syncing,
             hasLoadedOnce = meta.hasLoadedOnce,
             isAuthLoading = meta.isAuthLoading,
@@ -315,11 +342,14 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun updateRoleFilter(role: String) { _roleFilter.value = role }
     fun updateCity(city: String) { _cityFilter.value = city }
     fun updateCategory(category: String) { _categoryFilter.value = category }
+    fun toggleWholesaleOnly() { _wholesaleOnly.value = !_wholesaleOnly.value }
     fun updateSearchQuery(query: String) { _searchQuery.value = query }
 
     fun openProductDetail(product: ProductEntity?) {
         _selectedProductForDetail.value = product
         if (product != null) {
+            _recentlyViewedIds.value = (listOf(product.id) + _recentlyViewedIds.value.filterNot { it == product.id }).take(10)
+            loadVendorReviews(product.sellerId)
             viewModelScope.launch { repository.trackProductView(product.id) }
         }
     }
@@ -336,8 +366,47 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             whatsappPhone = product.whatsappPhone.ifBlank { product.sellerPhone },
             sellerCity = product.sellerCity.ifBlank { "Burkina Faso" },
             sellerRole = product.sellerRole,
-            sellerVerified = product.sellerVerified
+            sellerVerified = product.sellerVerified,
+            sellerAvgRating = product.sellerAvgRating,
+            sellerReviewCount = product.sellerReviewCount
         )
+        loadVendorReviews(product.sellerId)
+    }
+
+    fun loadVendorReviews(vendorId: String) {
+        viewModelScope.launch {
+            when (val res = repository.fetchVendorReviews(vendorId)) {
+                is AppResult.Success -> _vendorReviews.value = res.data
+                is AppResult.Error -> Unit
+            }
+        }
+    }
+
+    fun submitVendorReview(vendorId: String, rating: Int, comment: String) {
+        if (!requireSignedIn()) return
+        viewModelScope.launch {
+            _isSubmittingReview.value = true
+            when (val res = repository.submitVendorReview(vendorId, rating, comment)) {
+                is AppResult.Success -> {
+                    emit(res.message ?: "Merci ! Votre avis a été enregistré.")
+                    loadVendorReviews(vendorId)
+                    _selectedSellerStore.value = _selectedSellerStore.value?.let { store ->
+                        if (store.sellerId == vendorId) store.copy(
+                            sellerAvgRating = res.data.averageRating,
+                            sellerReviewCount = res.data.reviewCount
+                        ) else store
+                    }
+                    _selectedProductForDetail.value = _selectedProductForDetail.value?.let { prod ->
+                        if (prod.sellerId == vendorId) prod.copy(
+                            sellerAvgRating = res.data.averageRating,
+                            sellerReviewCount = res.data.reviewCount
+                        ) else prod
+                    }
+                }
+                is AppResult.Error -> emit(res.message, isError = true)
+            }
+            _isSubmittingReview.value = false
+        }
     }
 
     fun closeSellerStore() { _selectedSellerStore.value = null }
@@ -356,6 +425,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun syncFromServer(silent: Boolean = false) {
         viewModelScope.launch {
             _isSyncing.value = true
+            val announcement = repository.fetchActiveAnnouncement()
+            _activeAnnouncement.value = announcement
             when (val res = repository.refreshAll()) {
                 is AppResult.Success -> {
                     if (!silent) emit("Catalogue actualisé.")
