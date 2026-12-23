@@ -61,10 +61,14 @@ fun decodeBitmapFromProductImage(raw: String?): Bitmap? {
 }
 
 /**
- * Compresses any picked photo safely (avoiding OOM) to max 720px, JPEG 70%,
- * and encodes it as a portable Data URI Base64 string stored directly in PostgreSQL.
+ * Compresses any picked photo safely (avoiding OOM) to max 800px, JPEG 75% bytes.
  */
-fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 720, quality: Int = 70): String? {
+fun compressImageToJpegBytes(
+    context: Context,
+    uri: Uri,
+    maxSide: Int = 800,
+    quality: Int = 75
+): ByteArray? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -99,12 +103,20 @@ fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 720, quali
             out.toByteArray()
         }
         resized.recycle()
-
-        val encoded = Base64.encodeToString(outBytes, Base64.NO_WRAP)
-        "data:image/jpeg;base64,$encoded"
+        outBytes.takeIf { it.isNotEmpty() }
     } catch (_: Exception) {
         null
     }
+}
+
+/**
+ * Compresses any picked photo safely (avoiding OOM) to max 800px, JPEG 75%,
+ * and encodes it as a portable Data URI Base64 fallback string.
+ */
+fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 800, quality: Int = 75): String? {
+    val bytes = compressImageToJpegBytes(context, uri, maxSide = maxSide, quality = quality) ?: return null
+    val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    return "data:image/jpeg;base64,$encoded"
 }
 
 /**

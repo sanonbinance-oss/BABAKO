@@ -1,0 +1,121 @@
+name: Build & Release BABAKO User APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-user-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Compute user release version
+        id: version
+        shell: bash
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          TAG_NAME="user-v${VERSION_NAME}"
+          APP_APK="BABAKO-v${VERSION_NAME}.apk"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk=$APP_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Detect Android project directory
+        id: android_dir
+        shell: bash
+        run: |
+          if [ -f "android/gradlew" ]; then
+            echo "dir=android" >> "$GITHUB_OUTPUT"
+          elif [ -f "gradlew" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "Erreur : gradlew introuvable (ni dans android/, ni à la racine)." >&2
+            exit 1
+          fi
+
+      - name: Prepare debug keystore
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+        run: |
+          if [ -f "$PROJECT_DIR/debug.keystore" ]; then
+            echo "debug.keystore déjà présent."
+          elif [ -f "$PROJECT_DIR/debug.keystore.base64" ]; then
+            base64 -d "$PROJECT_DIR/debug.keystore.base64" > "$PROJECT_DIR/debug.keystore"
+            echo "debug.keystore restauré depuis debug.keystore.base64."
+          elif [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > "$PROJECT_DIR/debug.keystore"
+            echo "debug.keystore restauré depuis la racine."
+          else
+            keytool -genkeypair -v \
+              -keystore "$PROJECT_DIR/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "debug.keystore de compilation généré."
+          fi
+
+      - name: Grant execute permission for gradlew
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+        run: chmod +x "$PROJECT_DIR/gradlew"
+
+      - name: Build BABAKO user APK (:app)
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew :app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
+
+      - name: Rename APK
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          APP_APK: ${{ steps.version.outputs.apk }}
+        run: |
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APP_APK"
+          sha256sum "$APP_APK"
+          ls -lh "$APP_APK"
+
+      - name: Upload BABAKO User Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BABAKO-user-debug-apk
+          path: ${{ steps.version.outputs.apk }}
+          if-no-files-found: error
+
+      - name: Publish dedicated GitHub Release (user-v*)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: BABAKO ${{ steps.version.outputs.tag }}
+          files: ${{ steps.version.outputs.apk }}
+          generate_release_notes: true
+          make_latest: "false"

@@ -124,7 +124,15 @@ data class ReplaceProductRequestDto(
     @Json(name = "is_available") val isAvailable: Boolean = stockQty > 0
 )
 
-data class UploadImageResponseDto(@Json(name = "image_url") val imageUrl: String)
+data class UploadImageResponseDto(
+    @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "imageUrl") val imageUrlCamel: String = "",
+    val url: String? = null,
+    val storage: String? = null
+) {
+    fun resolvedUrl(): String = url?.takeIf { it.isNotBlank() }
+        ?: imageUrl.ifBlank { imageUrlCamel }
+}
 
 data class CartItemDto(
     @Json(name = "product_id") val productId: String,
@@ -459,7 +467,7 @@ interface FasoGrosApiService {
     suspend fun deleteProduct(@Path("id") id: String): MessageResponseDto
 
     @Multipart
-    @POST("uploads/product-image")
+    @POST("upload/product-image")
     suspend fun uploadProductImage(@Part image: MultipartBody.Part): UploadImageResponseDto
 
     @GET("cart")

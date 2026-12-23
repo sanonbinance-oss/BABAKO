@@ -9,6 +9,7 @@ import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
 import sharp from 'sharp';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { pool } from './db';
 import {
   AuthRequest,
@@ -106,6 +107,74 @@ const upload = multer({
     cb(null, allowed.includes(file.mimetype));
   },
 });
+
+const SUPABASE_BUCKET = 'products';
+const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+const supabaseServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+let supabaseClient: SupabaseClient | null = null;
+if (supabaseUrl && supabaseServiceKey) {
+  supabaseClient = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  console.log('Supabase Storage initialisé (bucket: products).');
+} else {
+  console.warn('SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY absent : fallback Base64 activé.');
+}
+
+async function optimizeToJpegBuffer(inputBuffer: Buffer): Promise<Buffer> {
+  return sharp(inputBuffer)
+    .rotate()
+    .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 75 })
+    .toBuffer();
+}
+
+async function uploadJpegBufferToSupabase(
+  jpegBuffer: Buffer
+): Promise<{ url: string; storage: 'supabase' | 'base64' }> {
+  if (supabaseClient) {
+    try {
+      const fileName = `product-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+      const { error } = await supabaseClient.storage
+        .from(SUPABASE_BUCKET)
+        .upload(fileName, jpegBuffer, {
+          contentType: 'image/jpeg',
+          cacheControl: '31536000',
+          upsert: false,
+        });
+      if (error) {
+        console.error('Supabase Storage upload error, fallback Base64:', error.message);
+      } else {
+        const { data } = supabaseClient.storage.from(SUPABASE_BUCKET).getPublicUrl(fileName);
+        if (data?.publicUrl) {
+          return { url: data.publicUrl, storage: 'supabase' };
+        }
+      }
+    } catch (err) {
+      console.error('Supabase Storage unexpected error, fallback Base64:', err);
+    }
+  }
+  const base64 = jpegBuffer.toString('base64');
+  return { url: `data:image/jpeg;base64,${base64}`, storage: 'base64' };
+}
+
+async function resolveProductImageForStorage(rawImageUrl: string): Promise<string> {
+  const trimmed = rawImageUrl.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const dataUriMatch = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(trimmed);
+  if (!dataUriMatch) return trimmed;
+  try {
+    const rawBuffer = Buffer.from(dataUriMatch[2], 'base64');
+    if (rawBuffer.length === 0 || rawBuffer.length > 5 * 1024 * 1024) return trimmed;
+    const jpegBuffer = await optimizeToJpegBuffer(rawBuffer);
+    const result = await uploadJpegBufferToSupabase(jpegBuffer);
+    return result.url;
+  } catch (err) {
+    console.error('Image optimization/Supabase conversion failed, keeping original Base64:', err);
+    return trimmed;
+  }
+}
 
 function generatePin(): string {
   return String(crypto.randomInt(1000, 10000));
@@ -273,37 +342,46 @@ app.get('/api/health', async (_req, res: Response) => {
   }
 });
 
-// Upload image produit optimisé (compression WebP + UUID + confinement chemin)
-app.post(
-  '/api/uploads/product-image',
-  requireAuth,
-  upload.single('image'),
-  async (req: AuthRequest, res: Response) => {
-    if (!req.file) {
-      res.status(400).json({ error: 'Fichier image JPEG/PNG/WebP requis (max 5 Mo).' });
+// Upload image produit vers Supabase Storage (bucket public "products", fallback Base64)
+async function handleProductImageUpload(req: AuthRequest, res: Response) {
+  try {
+    let sourceBuffer: Buffer | null = null;
+    if (req.file && req.file.buffer && req.file.buffer.length > 0) {
+      sourceBuffer = req.file.buffer;
+    } else {
+      const body = (req.body && typeof req.body === 'object') ? req.body : {};
+      const rawDataUri = String(body.image_url ?? body.imageUrl ?? body.image ?? '').trim();
+      const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawDataUri);
+      if (match) {
+        sourceBuffer = Buffer.from(match[2], 'base64');
+      }
+    }
+
+    if (!sourceBuffer || sourceBuffer.length === 0) {
+      res.status(400).json({ error: 'Fichier image JPEG/PNG/WebP ou Data URI Base64 requis (max 5 Mo).' });
       return;
     }
-    try {
-      const filename = `${crypto.randomUUID()}.webp`;
-      const targetPath = path.resolve(UPLOADS_DIR, filename);
-      if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
-        res.status(400).json({ error: 'Chemin invalide.' });
-        return;
-      }
-      await sharp(req.file.buffer)
-        .rotate()
-        .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 75 })
-        .toFile(targetPath);
-
-      const base = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-      res.status(201).json({ image_url: `${base}/uploads/${filename}` });
-    } catch (err) {
-      console.error('Image upload error:', err);
-      res.status(500).json({ error: 'Impossible de traiter l’image.' });
+    if (sourceBuffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image trop volumineuse (max 5 Mo).' });
+      return;
     }
+
+    const jpegBuffer = await optimizeToJpegBuffer(sourceBuffer);
+    const result = await uploadJpegBufferToSupabase(jpegBuffer);
+    res.status(201).json({
+      url: result.url,
+      image_url: result.url,
+      imageUrl: result.url,
+      storage: result.storage,
+    });
+  } catch (err) {
+    console.error('Image upload error:', err);
+    res.status(500).json({ error: 'Impossible de traiter l’image.' });
   }
-);
+}
+
+app.post('/api/upload/product-image', requireAuth, upload.single('image'), handleProductImageUpload);
+app.post('/api/uploads/product-image', requireAuth, upload.single('image'), handleProductImageUpload);
 
 // ====================================================================
 // AUTHENTIFICATION & CONFORMITÉ GOOGLE PLAY
@@ -687,6 +765,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     const safeStock = Math.max(0, Math.floor(Number(stock_qty)));
     const safeWhatsapp = normalizePhone(String(whatsapp_phone || user.phone || ''));
 
+    const finalImageUrl = rawImageUrl ? await resolveProductImageForStorage(rawImageUrl) : '';
+
     const inserted = await pool.query(
       `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, original_price, cash_on_delivery, moq, stock_qty, stock_quantity, is_active)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14)
@@ -697,7 +777,7 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
         String(title).trim(),
         String(category).trim(),
         String(description || '').trim(),
-        rawImageUrl,
+        finalImageUrl,
         safeWhatsapp,
         Math.round(Number(unit_price)),
         safeWholesale ? Math.round(safeWholesale) : null,
@@ -851,7 +931,7 @@ app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response
         res.status(400).json({ error: 'Format photo invalide (JPEG, PNG ou WebP uniquement, max 4 Mo).' });
         return;
       }
-      nextImageUrl = trimmedImg;
+      nextImageUrl = await resolveProductImageForStorage(trimmedImg);
     }
 
     const nextWhatsapp = body.whatsapp_phone !== undefined

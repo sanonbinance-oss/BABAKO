@@ -1,16 +1,18 @@
-name: Build & Release BABAKO APKs
+name: Build & Release BABAKO Admin APK
 
 on:
   push:
     branches:
       - main
+    paths:
+      - 'admin-app/**'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-apks:
+  build-admin-apk:
     runs-on: ubuntu-latest
 
     steps:
@@ -24,20 +26,18 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Compute release version
+      - name: Compute admin release version
         id: version
         shell: bash
         run: |
           VERSION_CODE="${{ github.run_number }}"
           VERSION_NAME="1.0.${{ github.run_number }}"
-          TAG_NAME="v${VERSION_NAME}"
-          APP_APK="BABAKO-v${VERSION_NAME}.apk"
+          TAG_NAME="admin-v${VERSION_NAME}"
           ADMIN_APK="BABAKO-Admin-v${VERSION_NAME}.apk"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "app_apk=$APP_APK" >> "$GITHUB_OUTPUT"
-          echo "admin_apk=$ADMIN_APK" >> "$GITHUB_OUTPUT"
+          echo "apk=$ADMIN_APK" >> "$GITHUB_OUTPUT"
 
       - name: Detect Android project directory
         id: android_dir
@@ -84,16 +84,6 @@ jobs:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
         run: chmod +x "$PROJECT_DIR/gradlew"
 
-      - name: Build BABAKO main APK (:app)
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
-          VERSION_CODE: ${{ steps.version.outputs.code }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-        run: |
-          cd "$PROJECT_DIR"
-          ./gradlew :app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
-
       - name: Build BABAKO Admin APK (:admin-app)
         shell: bash
         env:
@@ -104,46 +94,28 @@ jobs:
           cd "$PROJECT_DIR"
           ./gradlew :admin-app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
 
-      - name: Rename and verify distinct APK files
+      - name: Rename APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
-          APP_APK: ${{ steps.version.outputs.app_apk }}
-          ADMIN_APK: ${{ steps.version.outputs.admin_apk }}
+          ADMIN_APK: ${{ steps.version.outputs.apk }}
         run: |
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APP_APK"
           cp "$PROJECT_DIR/admin-app/build/outputs/apk/debug/admin-app-debug.apk" "$ADMIN_APK"
-          HASH_APP=$(sha256sum "$APP_APK" | awk '{print $1}')
-          HASH_ADMIN=$(sha256sum "$ADMIN_APK" | awk '{print $1}')
-          echo "SHA256 $APP_APK = $HASH_APP"
-          echo "SHA256 $ADMIN_APK = $HASH_ADMIN"
-          if [ "$HASH_APP" = "$HASH_ADMIN" ]; then
-            echo "ERREUR CRITIQUE : Les deux APK sont identiques !" >&2
-            exit 1
-          fi
-          ls -lh "$APP_APK" "$ADMIN_APK"
-
-      - name: Upload BABAKO Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: BABAKO-debug-apk
-          path: ${{ steps.version.outputs.app_apk }}
-          if-no-files-found: error
+          sha256sum "$ADMIN_APK"
+          ls -lh "$ADMIN_APK"
 
       - name: Upload BABAKO Admin Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BABAKO-Admin-debug-apk
-          path: ${{ steps.version.outputs.admin_apk }}
+          name: BABAKO-admin-debug-apk
+          path: ${{ steps.version.outputs.apk }}
           if-no-files-found: error
 
-      - name: Publish GitHub Release (both APKs)
+      - name: Publish dedicated GitHub Release (admin-v*)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: BABAKO ${{ steps.version.outputs.tag }}
-          files: |
-            ${{ steps.version.outputs.app_apk }}
-            ${{ steps.version.outputs.admin_apk }}
+          name: BABAKO Admin ${{ steps.version.outputs.tag }}
+          files: ${{ steps.version.outputs.apk }}
           generate_release_notes: true
-          make_latest: "true"
+          make_latest: "false"

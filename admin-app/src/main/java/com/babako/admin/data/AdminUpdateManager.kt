@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -36,8 +37,9 @@ sealed interface AdminUpdateInstallResult {
  * Strictly filters GitHub Release assets starting with "BABAKO-Admin-v" and ending with ".apk".
  */
 object AdminUpdateManager {
-    private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/sanonbinance-oss/BABAKO/releases/latest"
+    private const val RELEASES_LIST_URL =
+        "https://api.github.com/repos/sanonbinance-oss/BABAKO/releases?per_page=30"
+    private const val RELEASE_TAG_PREFIX = "admin-v"
     private const val UPDATE_FILE_NAME = "babako-admin-update.apk"
 
     private val client = OkHttpClient.Builder()
@@ -62,7 +64,10 @@ object AdminUpdateManager {
     }
 
     private fun parseVersionParts(raw: String): List<Int> {
-        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        val cleaned = raw.trim()
+            .removePrefix("admin-v").removePrefix("ADMIN-V")
+            .removePrefix("user-v").removePrefix("USER-V")
+            .removePrefix("v").removePrefix("V")
         return cleaned.split(".")
             .map { part -> part.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
             .ifEmpty { listOf(0) }
@@ -116,7 +121,7 @@ object AdminUpdateManager {
         val (installedCode, installedName) = getInstalledVersion(context)
         try {
             val request = Request.Builder()
-                .url(LATEST_RELEASE_URL)
+                .url(RELEASES_LIST_URL)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "BABAKO-Admin-Android/$installedName")
                 .build()
@@ -124,8 +129,18 @@ object AdminUpdateManager {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body?.string() ?: return@withContext null
-                val json = JSONObject(body)
-                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                val releases = JSONArray(body)
+                var targetRelease: JSONObject? = null
+                for (i in 0 until releases.length()) {
+                    val rel = releases.optJSONObject(i) ?: continue
+                    if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+                    val tag = rel.optString("tag_name", "").trim()
+                    if (tag.startsWith(RELEASE_TAG_PREFIX)) {
+                        targetRelease = rel
+                        break
+                    }
+                }
+                val json = targetRelease ?: run {
                     clearCachedApks(context)
                     return@withContext null
                 }
@@ -161,7 +176,7 @@ object AdminUpdateManager {
 
                 AdminAvailableUpdate(
                     tagName = tagName,
-                    versionName = tagName.removePrefix("v").removePrefix("V"),
+                    versionName = tagName.removePrefix(RELEASE_TAG_PREFIX).removePrefix("v").removePrefix("V"),
                     releaseNotes = notes,
                     apkUrl = apkUrl,
                     apkFileName = apkName,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -318,12 +319,23 @@ class FasoGrosRepository(
     }
 
     suspend fun uploadCompressedImage(uri: Uri): AppResult<String> = withContext(Dispatchers.IO) {
-        val dataUri = compressImageToDataUri(context, uri, maxSide = 720, quality = 70)
-            ?: return@withContext AppResult.Error("Impossible de lire ou d'encoder la photo sélectionnée. Veuillez choisir une autre image.")
-        if (!dataUri.startsWith("data:image/jpeg;base64,")) {
-            return@withContext AppResult.Error("Encodage de la photo échoué. Publication bloquée.")
+        val jpegBytes = compressImageToJpegBytes(context, uri, maxSide = 800, quality = 75)
+            ?: return@withContext AppResult.Error("Impossible de lire ou de compresser la photo sélectionnée. Veuillez choisir une autre image.")
+
+        try {
+            val requestBody = jpegBytes.toRequestBody("image/jpeg".toMediaType())
+            val part = MultipartBody.Part.createFormData("image", "product-${System.currentTimeMillis()}.jpg", requestBody)
+            val uploaded = api.uploadProductImage(part).resolvedUrl().trim()
+            if (uploaded.startsWith("https://") || uploaded.startsWith("http://") || uploaded.startsWith("data:image/")) {
+                return@withContext AppResult.Success(uploaded)
+            }
+        } catch (_: Exception) {
+            // Clean fallback to compressed Base64 Data URI if backend upload route is unreachable or unconfigured
         }
-        AppResult.Success(dataUri)
+
+        val encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val fallbackDataUri = "data:image/jpeg;base64,$encoded"
+        AppResult.Success(fallbackDataUri)
     }
 
     suspend fun fetchVendorReviews(vendorId: String): AppResult<VendorReviewsResponseDto> = withContext(Dispatchers.IO) {
