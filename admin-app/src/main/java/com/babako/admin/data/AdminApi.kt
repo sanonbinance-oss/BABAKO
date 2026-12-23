@@ -6,6 +6,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 
 data class LoginRequestDto(
@@ -94,6 +95,7 @@ data class AdminStatsDto(
     @param:Json(name = "total_orders") val totalOrders: Int = 0,
     @param:Json(name = "total_reviews") val totalReviews: Int = 0,
     @param:Json(name = "open_disputes") val openDisputes: Int = 0,
+    @param:Json(name = "pending_subscription_requests") val pendingSubscriptionRequests: Int = 0,
     @param:Json(name = "expiring_soon_users") val expiringSoonUsers: List<ExpiringUserDto> = emptyList(),
     @param:Json(name = "top_sellers") val topSellers: List<TopSellerDto> = emptyList(),
     @param:Json(name = "category_stats") val categoryStats: List<CategoryStatDto> = emptyList(),
@@ -192,6 +194,32 @@ data class ModerateProductRequestDto(
     @param:Json(name = "is_active") val isActive: Boolean,
 )
 
+data class AdminSubscriptionRequestDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "user_id") val userId: String = "",
+    @param:Json(name = "user_name") val userName: String = "",
+    @param:Json(name = "user_phone") val userPhone: String = "",
+    @param:Json(name = "plan_code") val planCode: String = "",
+    @param:Json(name = "plan_name") val planName: String = "",
+    @param:Json(name = "amount_fcfa") val amountFcfa: Int = 0,
+    @param:Json(name = "payment_method") val paymentMethod: String = "",
+    @param:Json(name = "payment_reference") val paymentReference: String = "",
+    @param:Json(name = "status") val status: String = "pending",
+    @param:Json(name = "created_at") val createdAt: String? = null,
+    @param:Json(name = "reviewed_at") val reviewedAt: String? = null,
+)
+
+data class AdminSubscriptionRequestsResponseDto(
+    @param:Json(name = "pending_count") val pendingCount: Int = 0,
+    @param:Json(name = "requests") val requests: List<AdminSubscriptionRequestDto> = emptyList(),
+)
+
+data class ReviewSubscriptionRequestResponseDto(
+    @param:Json(name = "message") val message: String = "",
+    @param:Json(name = "request") val request: AdminSubscriptionRequestDto? = null,
+    @param:Json(name = "expires_at") val expiresAt: String? = null,
+)
+
 interface AdminApi {
     @GET("admin/exists")
     suspend fun checkAdminExists(): AdminExistsResponseDto
@@ -252,4 +280,13 @@ interface AdminApi {
 
     @DELETE("admin/announcements/{id}")
     suspend fun deleteAnnouncement(@Path("id") id: String): MessageResponseDto
+
+    @GET("admin/subscriptions/requests")
+    suspend fun getSubscriptionRequests(): AdminSubscriptionRequestsResponseDto
+
+    @PUT("admin/subscriptions/requests/{id}/approve")
+    suspend fun approveSubscriptionRequest(@Path("id") id: String): ReviewSubscriptionRequestResponseDto
+
+    @PUT("admin/subscriptions/requests/{id}/reject")
+    suspend fun rejectSubscriptionRequest(@Path("id") id: String): ReviewSubscriptionRequestResponseDto
 }

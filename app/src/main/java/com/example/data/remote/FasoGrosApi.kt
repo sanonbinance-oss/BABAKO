@@ -363,6 +363,36 @@ data class RedeemCodeResponseDto(
     val user: UserDto? = null
 )
 
+data class SubscriptionRequestDto(
+    val id: String = "",
+    @Json(name = "user_id") val userId: String = "",
+    @Json(name = "user_name") val userName: String = "",
+    @Json(name = "user_phone") val userPhone: String = "",
+    @Json(name = "plan_code") val planCode: String = "",
+    @Json(name = "plan_name") val planName: String = "",
+    @Json(name = "amount_fcfa") val amountFcfa: Int = 0,
+    @Json(name = "payment_method") val paymentMethod: String = "",
+    @Json(name = "payment_reference") val paymentReference: String = "",
+    val status: String = "pending",
+    @Json(name = "created_at") val createdAt: String = "",
+    @Json(name = "reviewed_at") val reviewedAt: String? = null
+)
+
+data class CreateSubscriptionRequestDto(
+    @Json(name = "plan_code") val planCode: String,
+    @Json(name = "payment_method") val paymentMethod: String,
+    @Json(name = "payment_reference") val paymentReference: String = ""
+)
+
+data class CreateSubscriptionRequestResponseDto(
+    val message: String? = null,
+    val request: SubscriptionRequestDto? = null
+)
+
+data class MySubscriptionRequestsResponseDto(
+    val requests: List<SubscriptionRequestDto> = emptyList()
+)
+
 data class ActivationCodeDto(
     val id: String,
     val code: String,
@@ -577,9 +607,15 @@ interface FasoGrosApiService {
     @POST("products/{id}/whatsapp-click")
     suspend fun trackProductWhatsappClick(@Path("id") id: String): WhatsappClickResponseDto
 
-    // Subscription activation codes (vouchers)
+    // Subscription activation codes (vouchers) & Premium requests
     @POST("subscriptions/redeem")
     suspend fun redeemActivationCode(@Body body: RedeemCodeRequestDto): RedeemCodeResponseDto
+
+    @POST("subscriptions/request")
+    suspend fun submitSubscriptionRequest(@Body body: CreateSubscriptionRequestDto): CreateSubscriptionRequestResponseDto
+
+    @GET("subscriptions/my-requests")
+    suspend fun getMySubscriptionRequests(): MySubscriptionRequestsResponseDto
 
     @POST("admin/codes/generate")
     suspend fun generateActivationCode(@Body body: GenerateCodeRequestDto): GenerateCodeResponseDto

@@ -210,6 +210,7 @@ function publicUser(row: Record<string, unknown>) {
     city: row.city,
     role,
     is_verified: isVerifiedActive,
+    is_premium: isPremiumActive,
     is_super_admin: role === 'super_admin' || isFounderPhone(phone),
     subscription_tier: isPremiumActive ? 'pro' : 'free',
     subscription_status: effectiveStatus,
@@ -244,6 +245,7 @@ async function ensureSchemaMigrations(): Promise<void> {
        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
      )`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free'`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(20) NOT NULL DEFAULT 'trial'`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(40) NOT NULL DEFAULT 'trial'`,
@@ -316,6 +318,22 @@ async function ensureSchemaMigrations(): Promise<void> {
        password_hash TEXT NOT NULL,
        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
      )`,
+    `CREATE TABLE IF NOT EXISTS subscription_requests (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       user_name VARCHAR(120) NOT NULL,
+       user_phone VARCHAR(30) NOT NULL,
+       plan_code VARCHAR(30) NOT NULL,
+       plan_name VARCHAR(80) NOT NULL,
+       amount_fcfa INTEGER NOT NULL,
+       payment_method VARCHAR(40) NOT NULL,
+       payment_reference VARCHAR(120) NOT NULL DEFAULT '',
+       status VARCHAR(20) NOT NULL DEFAULT 'pending',
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       reviewed_at TIMESTAMP WITH TIME ZONE
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_subscription_requests_status ON subscription_requests(status, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_subscription_requests_user ON subscription_requests(user_id, created_at DESC)`,
   ];
 
   for (const sql of statements) {
@@ -1734,6 +1752,91 @@ app.post('/api/subscriptions/redeem', requireAuth, async (req: AuthRequest, res:
     res.status(500).json({ error: 'Erreur lors de l’activation du code. Réessayez.' });
   } finally {
     client.release();
+  }
+});
+
+// ====================================================================
+// DEMANDES D'ABONNEMENT PREMIUM (Orange Money / Wave -> Validation Admin)
+// ====================================================================
+const OFFICIAL_PREMIUM_PLANS: Record<string, { code: string; name: string; amount_fcfa: number; duration_days: number }> = {
+  '1_month': { code: '1_month', name: '1 Mois (Découverte)', amount_fcfa: 1500, duration_days: 30 },
+  '3_months': { code: '3_months', name: '3 Mois (Populaire)', amount_fcfa: 4000, duration_days: 90 },
+  '6_months': { code: '6_months', name: '6 Mois (Grossiste)', amount_fcfa: 7500, duration_days: 180 },
+  '1_year': { code: '1_year', name: '1 An (VIP / Pro)', amount_fcfa: 12000, duration_days: 365 },
+};
+
+app.post('/api/subscriptions/request', requireAuth, async (req: AuthRequest, res: Response) => {
+  const planCode = String(req.body?.plan_code || '').trim().toLowerCase();
+  const plan = OFFICIAL_PREMIUM_PLANS[planCode];
+  if (!plan) {
+    res.status(400).json({ error: 'Forfait invalide. Choisissez 1 Mois, 3 Mois, 6 Mois ou 1 An.' });
+    return;
+  }
+
+  const rawMethod = String(req.body?.payment_method || '').trim();
+  const paymentMethod = rawMethod.toLowerCase().includes('wave')
+    ? 'Wave'
+    : rawMethod.toLowerCase().includes('orange')
+      ? 'Orange Money'
+      : '';
+  if (!paymentMethod) {
+    res.status(400).json({ error: 'Moyen de paiement invalide. Choisissez Orange Money ou Wave.' });
+    return;
+  }
+
+  const paymentReference = String(req.body?.payment_reference || '').trim().slice(0, 120);
+
+  try {
+    const userRes = await pool.query(`SELECT id, full_name, phone FROM users WHERE id = $1`, [req.user!.userId]);
+    if (userRes.rows.length === 0) {
+      res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+      return;
+    }
+    const u = userRes.rows[0];
+
+    const pendingRes = await pool.query(
+      `SELECT id FROM subscription_requests WHERE user_id = $1 AND status = 'pending' LIMIT 1`,
+      [u.id]
+    );
+    if (pendingRes.rows.length > 0) {
+      res.status(409).json({
+        error: 'Vous avez déjà une demande d’abonnement en attente de validation. Patientez quelques instants.',
+      });
+      return;
+    }
+
+    const inserted = await pool.query(
+      `INSERT INTO subscription_requests
+         (user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa, payment_method, payment_reference, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+       RETURNING id, user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa, payment_method, payment_reference, status, created_at, reviewed_at`,
+      [u.id, String(u.full_name || 'Vendeur BABAKO').slice(0, 120), String(u.phone || ''), plan.code, plan.name, plan.amount_fcfa, paymentMethod, paymentReference]
+    );
+
+    res.status(201).json({
+      message: 'Demande d’abonnement envoyée ! Elle sera validée très rapidement par l’administrateur BABAKO.',
+      request: inserted.rows[0],
+    });
+  } catch (err) {
+    console.error('POST /api/subscriptions/request error:', err);
+    res.status(500).json({ error: 'Impossible d’enregistrer votre demande pour le moment.' });
+  }
+});
+
+app.get('/api/subscriptions/my-requests', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa, payment_method, payment_reference, status, created_at, reviewed_at
+       FROM subscription_requests
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [req.user!.userId]
+    );
+    res.json({ requests: result.rows });
+  } catch (err) {
+    console.error('GET /api/subscriptions/my-requests error:', err);
+    res.status(500).json({ error: 'Impossible de charger vos demandes d’abonnement.' });
   }
 });
 

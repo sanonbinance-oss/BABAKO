@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
                                 onDeleteReview = vm::deleteReview,
                                 onPublishAnnouncement = vm::publishAnnouncement,
                                 onDeactivateAnnouncement = vm::deactivateAnnouncement,
+                                onApproveSubscriptionRequest = vm::approveSubscriptionRequest,
+                                onRejectSubscriptionRequest = vm::rejectSubscriptionRequest,
                                 onAddAdmin = vm::addAdmin,
                                 onClearFeedback = vm::clearFeedback,
                             )

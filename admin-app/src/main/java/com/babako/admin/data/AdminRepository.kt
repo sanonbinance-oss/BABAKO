@@ -223,6 +223,18 @@ class AdminRepository(private val context: Context) {
         api.deleteAnnouncement(id).message
     }
 
+    suspend fun fetchSubscriptionRequests(): Result<AdminSubscriptionRequestsResponseDto> = safeCall {
+        api.getSubscriptionRequests()
+    }
+
+    suspend fun approveSubscriptionRequest(id: String): Result<String> = safeCall {
+        api.approveSubscriptionRequest(id).message
+    }
+
+    suspend fun rejectSubscriptionRequest(id: String): Result<String> = safeCall {
+        api.rejectSubscriptionRequest(id).message
+    }
+
     private fun normalizePhone(raw: String): String {
         val digits = raw.filter { it.isDigit() }
         return when {

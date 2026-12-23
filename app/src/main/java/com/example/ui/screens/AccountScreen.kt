@@ -60,6 +60,8 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -138,6 +140,9 @@ fun AccountScreen(
     onClearAuthError: () -> Unit,
     onRedeemCode: (code: String) -> Unit,
     onClearRedeemFeedback: () -> Unit,
+    onSubmitSubscriptionRequest: (planCode: String, paymentMethod: String, paymentReference: String) -> Unit,
+    onRefreshSubscriptionRequests: () -> Unit,
+    onClearSubRequestFeedback: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, originalPrice: Int?, cashOnDelivery: Boolean, moq: Int, stockQty: Int) -> Unit,
@@ -152,6 +157,7 @@ fun AccountScreen(
     val context = LocalContext.current
     val user = uiState.currentUser
     var showAddProductSheet by remember { mutableStateOf(false) }
+    var showPremiumSheet by remember { mutableStateOf(false) }
     var productToEdit by remember { mutableStateOf<ProductEntity?>(null) }
     var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -392,13 +398,7 @@ fun AccountScreen(
                                                 val isVip = plan.name == "1 An"
                                                 val isPopular = plan.name == "3 Mois"
                                                 Surface(
-                                                    onClick = {
-                                                        val msg = "Bonjour BABAKO, je souhaite souscrire à l'offre Premium ${plan.name} (${formatFcfa(plan.priceFcfa)}).\n" +
-                                                            "Nom : ${user.fullName}\n" +
-                                                            "Téléphone : ${user.phone}\n" +
-                                                            "Profil : ${role.shortBadge}"
-                                                        openWhatsAppChat(context, FasoConstants.SUPPORT_WHATSAPP_PHONE, msg)
-                                                    },
+                                                    onClick = { showPremiumSheet = true },
                                                     shape = RoundedCornerShape(14.dp),
                                                     color = MaterialTheme.colorScheme.surface,
                                                     border = BorderStroke(
@@ -479,6 +479,24 @@ fun AccountScreen(
                                     }
                                 }
                                 Button(
+                                    onClick = { showPremiumSheet = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("open_premium_request_button"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    val pendingCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
+                                    Text(
+                                        text = if (pendingCount > 0) "Premium / Abonnement (En attente)" else "Premium / Abonnement",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                                    )
+                                }
+                                OutlinedButton(
                                     onClick = {
                                         val msg = "Bonjour BABAKO, je souhaite activer ou renouveler mon abonnement vendeur.\n" +
                                             "Nom : ${user.fullName}\n" +
@@ -490,15 +508,15 @@ fun AccountScreen(
                                         .fillMaxWidth()
                                         .height(48.dp)
                                         .testTag("renew_subscription_whatsapp"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppBrand),
+                                    border = BorderStroke(1.dp, WhatsAppBrand),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Icon(Icons.Rounded.Chat, contentDescription = null, tint = WhatsAppInk, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Commander un code via WhatsApp",
+                                        text = "Assistance rapide WhatsApp",
                                         color = WhatsAppInk,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
                             }
@@ -1039,6 +1057,28 @@ fun AccountScreen(
                 showAddProductSheet = false
             }
         )
+    }
+
+    if (showPremiumSheet && user != null) {
+        Dialog(
+            onDismissRequest = { showPremiumSheet = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            PremiumSubscriptionScreen(
+                user = user,
+                requests = uiState.mySubscriptionRequests,
+                isSubmitting = uiState.isSubmittingSubRequest,
+                successMessage = uiState.subRequestMessage,
+                errorMessage = uiState.subRequestError,
+                onSubmitRequest = onSubmitSubscriptionRequest,
+                onRefreshRequests = onRefreshSubscriptionRequests,
+                onClearFeedback = onClearSubRequestFeedback,
+                onDismiss = { showPremiumSheet = false }
+            )
+        }
     }
 
     productToEdit?.let { prod ->

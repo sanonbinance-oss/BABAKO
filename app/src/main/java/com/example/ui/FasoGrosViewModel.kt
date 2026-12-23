@@ -24,6 +24,7 @@ import com.example.data.remote.AdminDisputeDto
 import com.example.data.remote.AdminStatsDto
 import com.example.data.remote.AdminUserDto
 import com.example.data.remote.ProductDto
+import com.example.data.remote.SubscriptionRequestDto
 import com.example.data.remote.UserDto
 import com.example.data.remote.VendorReviewsResponseDto
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -90,6 +91,8 @@ data class FasoUiState(
     val selectedCity: String = FasoConstants.ALL_BURKINA,
     val selectedCategory: String = "Tout",
     val wholesaleOnly: Boolean = false,
+    val promoOnly: Boolean = false,
+    val codOnly: Boolean = false,
     val searchQuery: String = "",
     val recentlyViewedProducts: List<ProductEntity> = emptyList(),
     val activeAnnouncement: String? = null,
@@ -99,7 +102,11 @@ data class FasoUiState(
     val authError: String? = null,
     val isRedeemingCode: Boolean = false,
     val redeemMessage: String? = null,
-    val redeemError: String? = null
+    val redeemError: String? = null,
+    val mySubscriptionRequests: List<SubscriptionRequestDto> = emptyList(),
+    val isSubmittingSubRequest: Boolean = false,
+    val subRequestMessage: String? = null,
+    val subRequestError: String? = null
 )
 
 sealed interface UiEvent {
@@ -113,7 +120,9 @@ private data class CatalogFilter(
     val city: String = FasoConstants.ALL_BURKINA,
     val category: String = "Tout",
     val query: String = "",
-    val wholesaleOnly: Boolean = false
+    val wholesaleOnly: Boolean = false,
+    val promoOnly: Boolean = false,
+    val codOnly: Boolean = false
 )
 
 private data class ExtrasBundle(
@@ -132,6 +141,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _cityFilter = MutableStateFlow(FasoConstants.ALL_BURKINA)
     private val _categoryFilter = MutableStateFlow("Tout")
     private val _wholesaleOnly = MutableStateFlow(false)
+    private val _promoOnly = MutableStateFlow(false)
+    private val _codOnly = MutableStateFlow(false)
     private val _searchQuery = MutableStateFlow("")
     private val _recentlyViewedIds = MutableStateFlow<List<String>>(emptyList())
     private val _activeAnnouncement = MutableStateFlow<String?>(null)
@@ -142,6 +153,10 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _isRedeemingCode = MutableStateFlow(false)
     private val _redeemMessage = MutableStateFlow<String?>(null)
     private val _redeemError = MutableStateFlow<String?>(null)
+    private val _mySubRequests = MutableStateFlow<List<SubscriptionRequestDto>>(emptyList())
+    private val _isSubmittingSubRequest = MutableStateFlow(false)
+    private val _subRequestMessage = MutableStateFlow<String?>(null)
+    private val _subRequestError = MutableStateFlow<String?>(null)
 
     private val _vendorReviews = MutableStateFlow<VendorReviewsResponseDto?>(null)
     val vendorReviews: StateFlow<VendorReviewsResponseDto?> = _vendorReviews.asStateFlow()
@@ -173,8 +188,12 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _updateState = MutableStateFlow(UpdateDialogState())
     val updateState: StateFlow<UpdateDialogState> = _updateState.asStateFlow()
 
-    private val filters = combine(_roleFilter, _cityFilter, _categoryFilter, _searchQuery, _wholesaleOnly) { role, city, cat, q, wsOnly ->
+    private val baseFilters = combine(_roleFilter, _cityFilter, _categoryFilter, _searchQuery, _wholesaleOnly) { role, city, cat, q, wsOnly ->
         CatalogFilter(role, city, cat, q, wsOnly)
+    }
+
+    private val filters = combine(baseFilters, _promoOnly, _codOnly) { base, promoOnly, codOnly ->
+        base.copy(promoOnly = promoOnly, codOnly = codOnly)
     }
 
     private val coreData = combine(
@@ -207,13 +226,23 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         ExtrasBundle(reqs, favs, dark, recentIds, announcement)
     }
 
+    private val subRequestState = combine(
+        _mySubRequests,
+        _isSubmittingSubRequest,
+        _subRequestMessage,
+        _subRequestError
+    ) { list, submitting, msg, err ->
+        SubRequestBundle(list, submitting, msg, err)
+    }
+
     private val authFeedback = combine(
         _authError,
         _isRedeemingCode,
         _redeemMessage,
-        _redeemError
-    ) { authErr, redeeming, redeemMsg, redeemErr ->
-        AuthFeedbackBundle(authErr, redeeming, redeemMsg, redeemErr)
+        _redeemError,
+        subRequestState
+    ) { authErr, redeeming, redeemMsg, redeemErr, subReq ->
+        AuthFeedbackBundle(authErr, redeeming, redeemMsg, redeemErr, subReq)
     }
 
     val uiState: StateFlow<FasoUiState> = combine(
@@ -231,13 +260,15 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                 p.sellerCity.contains(filter.city, ignoreCase = true)
             val matchCat = filter.category == "Tout" || p.category == filter.category
             val matchWholesale = !filter.wholesaleOnly || (p.wholesalePrice != null && p.wholesalePrice > 0)
+            val matchPromo = !filter.promoOnly || (p.originalPrice != null && p.originalPrice > p.unitPrice)
+            val matchCod = !filter.codOnly || p.cashOnDelivery
             val matchQ = q.isEmpty() ||
                 p.title.lowercase().contains(q) ||
                 p.description.lowercase().contains(q) ||
                 p.sellerName.lowercase().contains(q) ||
                 p.sellerCity.lowercase().contains(q) ||
                 p.category.lowercase().contains(q)
-            matchRole && matchCity && matchCat && matchWholesale && matchQ
+            matchRole && matchCity && matchCat && matchWholesale && matchPromo && matchCod && matchQ
         }
         val productMap = publicProducts.associateBy { it.id }
         val recentlyViewed = filter.let { extras.recentlyViewedIds.mapNotNull { id -> productMap[id] } }
@@ -257,6 +288,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             selectedCity = filter.city,
             selectedCategory = filter.category,
             wholesaleOnly = filter.wholesaleOnly,
+            promoOnly = filter.promoOnly,
+            codOnly = filter.codOnly,
             searchQuery = filter.query,
             recentlyViewedProducts = recentlyViewed,
             activeAnnouncement = extras.announcement,
@@ -266,7 +299,11 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
             authError = fb.authError,
             isRedeemingCode = fb.isRedeemingCode,
             redeemMessage = fb.redeemMessage,
-            redeemError = fb.redeemError
+            redeemError = fb.redeemError,
+            mySubscriptionRequests = fb.subReq.requests,
+            isSubmittingSubRequest = fb.subReq.isSubmitting,
+            subRequestMessage = fb.subReq.message,
+            subRequestError = fb.subReq.error
         )
     }.stateIn(
         scope = viewModelScope,
@@ -343,6 +380,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun updateCity(city: String) { _cityFilter.value = city }
     fun updateCategory(category: String) { _categoryFilter.value = category }
     fun toggleWholesaleOnly() { _wholesaleOnly.value = !_wholesaleOnly.value }
+    fun togglePromoOnly() { _promoOnly.value = !_promoOnly.value }
+    fun toggleCodOnly() { _codOnly.value = !_codOnly.value }
     fun updateSearchQuery(query: String) { _searchQuery.value = query }
 
     fun openProductDetail(product: ProductEntity?) {
@@ -435,6 +474,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                     if (!silent) emit(res.message, isError = true)
                 }
             }
+            if (uiState.value.currentUser != null) {
+                refreshMySubscriptionRequests()
+            }
             _hasLoadedOnce.value = true
             _isSyncing.value = false
         }
@@ -487,6 +529,41 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             _isRedeemingCode.value = false
+        }
+    }
+
+    fun clearSubRequestFeedback() {
+        _subRequestMessage.value = null
+        _subRequestError.value = null
+    }
+
+    fun refreshMySubscriptionRequests() {
+        viewModelScope.launch {
+            when (val res = repository.fetchMySubscriptionRequests()) {
+                is AppResult.Success -> _mySubRequests.value = res.data
+                is AppResult.Error -> Unit
+            }
+        }
+    }
+
+    fun submitSubscriptionRequest(planCode: String, paymentMethod: String, paymentReference: String) {
+        if (_isSubmittingSubRequest.value) return
+        if (!requireSignedIn()) return
+        viewModelScope.launch {
+            _isSubmittingSubRequest.value = true
+            _subRequestError.value = null
+            _subRequestMessage.value = null
+            when (val res = repository.submitSubscriptionRequest(planCode, paymentMethod, paymentReference)) {
+                is AppResult.Success -> {
+                    _subRequestMessage.value = res.message ?: "Demande d'abonnement envoyée !"
+                    emit(res.message ?: "Demande d'abonnement envoyée !")
+                    refreshMySubscriptionRequests()
+                }
+                is AppResult.Error -> {
+                    _subRequestError.value = res.message
+                }
+            }
+            _isSubmittingSubRequest.value = false
         }
     }
 
@@ -807,10 +884,18 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         val isAuthLoading: Boolean
     )
 
+    private data class SubRequestBundle(
+        val requests: List<SubscriptionRequestDto>,
+        val isSubmitting: Boolean,
+        val message: String?,
+        val error: String?
+    )
+
     private data class AuthFeedbackBundle(
         val authError: String?,
         val isRedeemingCode: Boolean,
         val redeemMessage: String?,
-        val redeemError: String?
+        val redeemError: String?,
+        val subReq: SubRequestBundle
     )
 }

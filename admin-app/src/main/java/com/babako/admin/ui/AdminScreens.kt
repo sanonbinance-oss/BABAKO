@@ -55,7 +55,10 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -114,6 +117,7 @@ import java.util.Locale
 
 private enum class AdminTab(val label: String) {
     DASHBOARD("Tableau"),
+    REQUESTS("Premium"),
     CODES("Codes"),
     USERS("Vendeurs"),
     PRODUCTS("Produits"),
@@ -408,6 +412,8 @@ fun AdminMainScaffold(
     onDeleteReview: (String) -> Unit,
     onPublishAnnouncement: (String) -> Unit,
     onDeactivateAnnouncement: (String) -> Unit,
+    onApproveSubscriptionRequest: (String) -> Unit,
+    onRejectSubscriptionRequest: (String) -> Unit,
     onAddAdmin: (name: String, phone: String, password: String, currentPassword: String) -> Unit,
     onClearFeedback: () -> Unit,
 ) {
@@ -464,6 +470,7 @@ fun AdminMainScaffold(
                 AdminTab.entries.forEachIndexed { idx, tab ->
                     val icon = when (tab) {
                         AdminTab.DASHBOARD -> Icons.Rounded.Dashboard
+                        AdminTab.REQUESTS -> Icons.Rounded.WorkspacePremium
                         AdminTab.CODES -> Icons.Rounded.VpnKey
                         AdminTab.USERS -> Icons.Rounded.People
                         AdminTab.PRODUCTS -> Icons.Rounded.Inventory2
@@ -471,8 +478,22 @@ fun AdminMainScaffold(
                     NavigationBarItem(
                         selected = idx == currentTabIndex,
                         onClick = { currentTabIndex = idx },
-                        icon = { Icon(icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
+                        icon = {
+                            if (tab == AdminTab.REQUESTS && state.pendingRequestsCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text("${state.pendingRequestsCount}")
+                                        }
+                                    }
+                                ) {
+                                    Icon(icon, contentDescription = tab.label)
+                                }
+                            } else {
+                                Icon(icon, contentDescription = tab.label)
+                            }
+                        },
+                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}"),
                     )
                 }
@@ -495,6 +516,11 @@ fun AdminMainScaffold(
                     onPublishAnnouncement = onPublishAnnouncement,
                     onDeactivateAnnouncement = onDeactivateAnnouncement,
                     onAddAdmin = onAddAdmin,
+                )
+                AdminTab.REQUESTS -> SubscriptionRequestsTabContent(
+                    state = state,
+                    onApprove = onApproveSubscriptionRequest,
+                    onReject = onRejectSubscriptionRequest,
                 )
                 AdminTab.CODES -> CodesTabContent(
                     state = state,

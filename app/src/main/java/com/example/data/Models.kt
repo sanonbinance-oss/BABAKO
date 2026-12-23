@@ -72,11 +72,13 @@ object FasoConstants {
     const val COMMISSION_RATE = 0.03
 
     val PREMIUM_PLANS = listOf(
-        PremiumPlan("1 Mois", "Découverte", 30, 1500, 2000, null),
-        PremiumPlan("3 Mois", "Populaire", 90, 4000, 5500, null),
-        PremiumPlan("6 Mois", "Grossiste", 180, 7500, 10000, null),
-        PremiumPlan("1 An", "VIP / Pro", 365, 12000, 18000, "Soit 1 000 FCFA / mois")
+        PremiumPlan("1_month", "1 Mois", "Découverte", 30, 1500, 2000, null),
+        PremiumPlan("3_months", "3 Mois", "Populaire", 90, 4000, 5500, null),
+        PremiumPlan("6_months", "6 Mois", "Grossiste", 180, 7500, 10000, null),
+        PremiumPlan("1_year", "1 An", "VIP / Pro", 365, 12000, 18000, "Soit 1 000 FCFA / mois")
     )
+
+    val SUBSCRIPTION_PAYMENT_METHODS = listOf("Orange Money", "Wave")
 
     const val PRIVACY_POLICY_TEXT =
         "Politique de Confidentialité — BABAKO\n\n" +
@@ -87,6 +89,7 @@ object FasoConstants {
 }
 
 data class PremiumPlan(
+    val code: String,
     val name: String,
     val badge: String,
     val durationDays: Int,

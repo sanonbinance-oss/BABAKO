@@ -41,9 +41,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -448,6 +455,17 @@ fun ProductDetailScreen(
                     }
                 }
 
+                // Bonus commercial feature: Calculateur de marge revendeur
+                ResellerMarginCalculatorCard(
+                    unitCost = activeUnitPrice,
+                    quantity = quantity,
+                    suggestedResalePrice = maxOf(
+                        product.originalPrice ?: 0,
+                        product.unitPrice,
+                        (activeUnitPrice * 1.25).toInt()
+                    )
+                )
+
                 // Viral Branded Poster Generator for WhatsApp Status
                 Card(
                     onClick = {
@@ -687,3 +705,137 @@ fun ProductDetailScreen(
         )
     }
 }
+
+@Composable
+private fun ResellerMarginCalculatorCard(
+    unitCost: Int,
+    quantity: Int,
+    suggestedResalePrice: Int
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var resaleText by remember(unitCost, suggestedResalePrice) {
+        mutableStateOf(suggestedResalePrice.toString())
+    }
+    val resalePrice = resaleText.toIntOrNull() ?: 0
+    val totalCost = unitCost.toLong() * quantity.toLong()
+    val totalRevenue = resalePrice.toLong() * quantity.toLong()
+    val totalProfit = totalRevenue - totalCost
+    val marginPct = if (totalCost > 0) ((totalProfit.toDouble() / totalCost.toDouble()) * 100.0).toInt() else 0
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reseller_margin_calculator_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                onClick = { expanded = !expanded },
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Calculate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Calculateur de marge revendeur",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (totalProfit > 0) {
+                                "Bénéfice estimé : +${formatFcfa(totalProfit.toInt())} ($marginPct%)"
+                            } else {
+                                "Simulez votre bénéfice pour $quantity unité(s)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (totalProfit > 0) VerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Réduire" else "Ouvrir",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = resaleText,
+                        onValueChange = { resaleText = it.filter(Char::isDigit).take(9) },
+                        label = { Text("Mon prix de revente unitaire (FCFA)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("margin_resale_price_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("Coût d'achat ($quantity u.)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(formatFcfa(totalCost.toInt()), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                        Surface(
+                            color = if (totalProfit >= 0) VerifiedGreenSoft else FasoRed.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    if (totalProfit >= 0) "Bénéfice net (+$marginPct%)" else "Perte estimée",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (totalProfit >= 0) VerifiedGreen else FasoRed
+                                )
+                                Text(
+                                    "${if (totalProfit > 0) "+" else ""}${formatFcfa(totalProfit.toInt())}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (totalProfit >= 0) VerifiedGreen else FasoRed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

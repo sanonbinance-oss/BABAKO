@@ -11,6 +11,7 @@ import com.babako.admin.data.AdminProductDto
 import com.babako.admin.data.AdminRepository
 import com.babako.admin.data.AdminReviewDto
 import com.babako.admin.data.AdminStatsDto
+import com.babako.admin.data.AdminSubscriptionRequestDto
 import com.babako.admin.data.AdminUpdateInstallResult
 import com.babako.admin.data.AdminUpdateManager
 import com.babako.admin.data.AdminUserDto
@@ -67,6 +68,8 @@ data class AdminUiState(
     val products: List<AdminProductDto> = emptyList(),
     val reviews: List<AdminReviewDto> = emptyList(),
     val announcements: List<AdminAnnouncementDto> = emptyList(),
+    val subscriptionRequests: List<AdminSubscriptionRequestDto> = emptyList(),
+    val pendingRequestsCount: Int = 0,
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
     val busyId: String? = null,
@@ -100,6 +103,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             codes = emptyList(),
                             users = emptyList(),
                             products = emptyList(),
+                            subscriptionRequests = emptyList(),
+                            pendingRequestsCount = 0,
                             lastGeneratedCode = null,
                         )
                     }
@@ -321,6 +326,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val productsDeferred = async { repository.fetchProducts() }
             val reviewsDeferred = async { repository.fetchReviews() }
             val announcementsDeferred = async { repository.fetchAnnouncements() }
+            val subRequestsDeferred = async { repository.fetchSubscriptionRequests() }
 
             val statsRes = statsDeferred.await()
             val codesRes = codesDeferred.await()
@@ -328,13 +334,17 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val productsRes = productsDeferred.await()
             val reviewsRes = reviewsDeferred.await()
             val announcementsRes = announcementsDeferred.await()
+            val subRequestsRes = subRequestsDeferred.await()
 
-            val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes)
+            val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes, subRequestsRes)
                 .firstOrNull { it.isFailure }
                 ?.exceptionOrNull()
                 ?.message
 
             _state.update { current ->
+                val reqPayload = subRequestsRes.getOrNull()
+                val nextReqs = reqPayload?.requests ?: current.subscriptionRequests
+                val nextPending = reqPayload?.pendingCount ?: nextReqs.count { it.status == "pending" }
                 current.copy(
                     isLoadingData = false,
                     stats = statsRes.getOrDefault(current.stats),
@@ -343,6 +353,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     products = productsRes.getOrDefault(current.products),
                     reviews = reviewsRes.getOrDefault(current.reviews),
                     announcements = announcementsRes.getOrDefault(current.announcements),
+                    subscriptionRequests = nextReqs,
+                    pendingRequestsCount = nextPending,
                     errorMessage = firstError,
                 )
             }
@@ -520,6 +532,48 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _state.update {
                         it.copy(busyId = null, errorMessage = err.message ?: "Action impossible.")
+                    }
+                }
+        }
+    }
+
+    fun approveSubscriptionRequest(id: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = id, errorMessage = null, feedbackMessage = null) }
+            repository.approveSubscriptionRequest(id)
+                .onSuccess { msg ->
+                    _state.update {
+                        it.copy(
+                            busyId = null,
+                            feedbackMessage = msg.ifBlank { "Abonnement validé et activé !" },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Validation impossible.")
+                    }
+                }
+        }
+    }
+
+    fun rejectSubscriptionRequest(id: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyId = id, errorMessage = null, feedbackMessage = null) }
+            repository.rejectSubscriptionRequest(id)
+                .onSuccess { msg ->
+                    _state.update {
+                        it.copy(
+                            busyId = null,
+                            feedbackMessage = msg.ifBlank { "Demande refusée." },
+                        )
+                    }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(busyId = null, errorMessage = err.message ?: "Refus impossible.")
                     }
                 }
         }

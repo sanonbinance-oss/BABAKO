@@ -656,7 +656,7 @@ adminRouter.post('/resolve-dispute/:orderId', async (req: AuthRequest, res: Resp
 // Statistiques de revenus & indicateurs plateforme
 adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
   try {
-    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes, voucherRevRes, expiringRes, reviewsCountRes, topSellersRes, categoryStatsRes] = await Promise.all([
+    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes, voucherRevRes, expiringRes, reviewsCountRes, topSellersRes, categoryStatsRes, pendingSubReqRes] = await Promise.all([
       pool.query(
         `SELECT
            COALESCE(SUM(CASE WHEN entry_type = 'platform_commission' THEN amount_fcfa ELSE 0 END), 0)::bigint AS commissions_fcfa,
@@ -727,6 +727,11 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
          GROUP BY category
          ORDER BY COALESCE(SUM(views_count), 0) DESC, COALESCE(SUM(whatsapp_clicks), 0) DESC`
       ),
+      pool.query(
+        `SELECT COUNT(*)::int AS pending_subscription_requests
+         FROM subscription_requests
+         WHERE status = 'pending'`
+      ),
     ]);
 
     const r = revenueRes.rows[0];
@@ -772,6 +777,7 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       total_reviews: Number(reviewsCountRes.rows[0]?.total_reviews || 0),
       escrow_held_fcfa: Number(ordersRes.rows[0].escrow_held_fcfa),
       open_disputes: disputesRes.rows[0].open_disputes,
+      pending_subscription_requests: Number(pendingSubReqRes.rows[0]?.pending_subscription_requests || 0),
       expiring_soon_users: expiringSoonUsers,
       top_sellers: topSellersRes.rows.map((s) => ({
         seller_id: s.seller_id,
@@ -890,5 +896,140 @@ adminRouter.delete('/announcements/:id', async (req: AuthRequest, res: Response)
   } catch (err) {
     console.error('Admin delete announcement error:', err);
     res.status(500).json({ error: 'Erreur retrait de l’annonce.' });
+  }
+});
+
+// ====================================================================
+// VALIDATION DES DEMANDES D'ABONNEMENT PREMIUM
+// ====================================================================
+const PLAN_DURATION_DAYS: Record<string, number> = {
+  '1_month': 30,
+  '3_months': 90,
+  '6_months': 180,
+  '1_year': 365,
+};
+
+adminRouter.get('/subscriptions/requests', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa,
+              payment_method, payment_reference, status, created_at, reviewed_at
+       FROM subscription_requests
+       ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC
+       LIMIT 200`
+    );
+    const pendingCount = result.rows.filter((r) => r.status === 'pending').length;
+    res.json({
+      pending_count: pendingCount,
+      requests: result.rows,
+    });
+  } catch (err) {
+    console.error('GET /api/admin/subscriptions/requests error:', err);
+    res.status(500).json({ error: 'Erreur chargement des demandes d’abonnement.' });
+  }
+});
+
+adminRouter.put('/subscriptions/requests/:id/approve', async (req: AuthRequest, res: Response) => {
+  const requestId = String(req.params.id || '').trim();
+  if (!requestId) {
+    res.status(400).json({ error: 'Identifiant de demande manquant.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const reqRes = await client.query(
+      `SELECT * FROM subscription_requests WHERE id = $1 FOR UPDATE`,
+      [requestId]
+    );
+    if (reqRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Demande d’abonnement introuvable.' });
+      return;
+    }
+
+    const subReq = reqRes.rows[0];
+    if (subReq.status !== 'pending') {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Cette demande a déjà été traitée.' });
+      return;
+    }
+
+    const durationDays = PLAN_DURATION_DAYS[String(subReq.plan_code)] || 30;
+    const planLabel = String(subReq.plan_name || '1 Mois').slice(0, 40);
+
+    const updatedReq = await client.query(
+      `UPDATE subscription_requests
+       SET status = 'approved', reviewed_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING id, user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa, payment_method, payment_reference, status, created_at, reviewed_at`,
+      [requestId]
+    );
+
+    const updatedUser = await client.query(
+      `UPDATE users
+       SET is_premium = TRUE,
+           is_verified = TRUE,
+           subscription_tier = 'pro',
+           subscription_status = 'active',
+           subscription_plan = $2,
+           subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + ($3::int || ' days')::INTERVAL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING subscription_expires_at`,
+      [subReq.user_id, planLabel, durationDays]
+    );
+
+    await client.query(
+      `INSERT INTO wallet_ledger (user_id, entry_type, direction, amount_fcfa, note)
+       VALUES ($1, 'subscription_pro', 'credit', $2, $3)`,
+      [
+        subReq.user_id,
+        Number(subReq.amount_fcfa || 0),
+        `Abonnement Premium ${planLabel} validé (${subReq.payment_method}${subReq.payment_reference ? ` · ${subReq.payment_reference}` : ''})`,
+      ]
+    );
+
+    await client.query('COMMIT');
+    res.json({
+      message: `Abonnement ${planLabel} validé et activé (+${durationDays} j) !`,
+      request: updatedReq.rows[0],
+      expires_at: updatedUser.rows[0]?.subscription_expires_at || null,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('PUT /api/admin/subscriptions/requests/:id/approve error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’activation de l’abonnement.' });
+  } finally {
+    client.release();
+  }
+});
+
+adminRouter.put('/subscriptions/requests/:id/reject', async (req: AuthRequest, res: Response) => {
+  const requestId = String(req.params.id || '').trim();
+  if (!requestId) {
+    res.status(400).json({ error: 'Identifiant de demande manquant.' });
+    return;
+  }
+  try {
+    const result = await pool.query(
+      `UPDATE subscription_requests
+       SET status = 'rejected', reviewed_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status = 'pending'
+       RETURNING id, user_id, user_name, user_phone, plan_code, plan_name, amount_fcfa, payment_method, payment_reference, status, created_at, reviewed_at`,
+      [requestId]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Demande introuvable ou déjà traitée.' });
+      return;
+    }
+    res.json({
+      message: 'Demande d’abonnement refusée.',
+      request: result.rows[0],
+    });
+  } catch (err) {
+    console.error('PUT /api/admin/subscriptions/requests/:id/reject error:', err);
+    res.status(500).json({ error: 'Erreur lors du refus de la demande.' });
   }
 });

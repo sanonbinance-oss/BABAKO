@@ -309,3 +309,22 @@ CREATE TABLE IF NOT EXISTS admins (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 14. Demandes d'abonnement Premium (Orange Money / Wave -> validation BABAKO Admin)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS subscription_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_name VARCHAR(120) NOT NULL,
+    user_phone VARCHAR(30) NOT NULL,
+    plan_code VARCHAR(30) NOT NULL,
+    plan_name VARCHAR(80) NOT NULL,
+    amount_fcfa INTEGER NOT NULL,
+    payment_method VARCHAR(40) NOT NULL,
+    payment_reference VARCHAR(120) NOT NULL DEFAULT '',
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS idx_subscription_requests_status ON subscription_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_subscription_requests_user ON subscription_requests(user_id, created_at DESC);
+

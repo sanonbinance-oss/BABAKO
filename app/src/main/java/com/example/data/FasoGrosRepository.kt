@@ -32,6 +32,8 @@ import com.example.data.remote.CreateBuyRequestDto
 import com.example.data.remote.CreateGroupOrderRequestDto
 import com.example.data.remote.CreateOrderRequestDto
 import com.example.data.remote.CreateProductRequestDto
+import com.example.data.remote.CreateSubscriptionRequestDto
+import com.example.data.remote.SubscriptionRequestDto
 import com.example.data.remote.CreateRfqOfferRequestDto
 import com.example.data.remote.CreateRfqRequestDto
 import com.example.data.remote.FasoGrosApiService
@@ -313,6 +315,36 @@ class FasoGrosRepository(
             refreshAll()
             val finalUser = updated ?: api.getMe().toEntity().also { dao.saveUser(it) }
             AppResult.Success(finalUser, res.message ?: "Abonnement Premium activé !")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun submitSubscriptionRequest(
+        planCode: String,
+        paymentMethod: String,
+        paymentReference: String
+    ): AppResult<SubscriptionRequestDto?> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.submitSubscriptionRequest(
+                CreateSubscriptionRequestDto(
+                    planCode = planCode.trim(),
+                    paymentMethod = paymentMethod.trim(),
+                    paymentReference = paymentReference.trim()
+                )
+            )
+            AppResult.Success(
+                res.request,
+                res.message ?: "Demande d'abonnement envoyée ! En attente de validation."
+            )
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun fetchMySubscriptionRequests(): AppResult<List<SubscriptionRequestDto>> = withContext(Dispatchers.IO) {
+        try {
+            AppResult.Success(api.getMySubscriptionRequests().requests)
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }

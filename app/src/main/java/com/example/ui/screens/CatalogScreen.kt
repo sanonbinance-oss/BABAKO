@@ -119,6 +119,8 @@ fun CatalogScreen(
     onCitySelected: (String) -> Unit,
     onCategorySelected: (String) -> Unit,
     onToggleWholesaleOnly: () -> Unit,
+    onTogglePromoOnly: () -> Unit,
+    onToggleCodOnly: () -> Unit,
     onSearchChanged: (String) -> Unit,
     onRefresh: () -> Unit,
     onProductClick: (ProductEntity) -> Unit,
@@ -522,6 +524,38 @@ fun CatalogScreen(
                                 border = null,
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.testTag("wholesale_only_chip")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = uiState.promoOnly,
+                                onClick = onTogglePromoOnly,
+                                label = { Text("Promos Flash", style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FasoRed,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = FasoRed.copy(alpha = 0.12f),
+                                    labelColor = FasoRed
+                                ),
+                                border = null,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("promo_only_chip")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = uiState.codOnly,
+                                onClick = onToggleCodOnly,
+                                label = { Text("Paiement livraison", style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VerifiedGreen,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = VerifiedGreenSoft,
+                                    labelColor = VerifiedGreen
+                                ),
+                                border = null,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.testTag("cod_only_chip")
                             )
                         }
                     }
