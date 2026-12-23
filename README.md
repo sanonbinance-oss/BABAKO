@@ -1,41 +1,36 @@
-# BABAKO — Guide de mise en production
+# BABAKO (React Web)
 
-Marketplace B2B/B2C autonome du Burkina Faso (**3 rôles** : `individual`, `merchant`, `wholesaler` + `super_admin` fondateur), **zéro donnée fictive**, connectée exclusivement à **PostgreSQL** via une API REST **Node.js / Express / TypeScript** hébergée sur Render (`https://babako.onrender.com/api/`) et une application Android native **Kotlin / Jetpack Compose**.
+Marketplace B2B/B2C du Burkina Faso réécrite en **React + Vite + TypeScript + Tailwind CSS v4** à partir de l'application Android originale `BABAKO`.
 
----
+## Fonctionnalités principales
 
-## 1. Base de données PostgreSQL (Production)
+- **Accueil & Guide invité** : présentation des profils (`Particulier`, `Commerçant`, `Grossiste`), guide en 4 étapes, inscription et connexion.
+- **Catalogue intelligent** : recherche texte et vocale (Web Speech API), filtres par ville du Burkina, catégorie, rôle vendeur, `Prix Grossistes`, `Promos Flash` et `Paiement livraison`, carrousel promotionnel, bannière d'annonce globale, produits vus récemment et grille Bento 2 colonnes.
+- **Fiche produit complète** : prix détail / promo / gros (MOQ), calculateur de marge revendeur, générateur d'affiche **Statut WhatsApp** (Canvas PNG téléchargeable), notation vendeur, bouton WhatsApp et appel direct.
+- **Demandes d'achat** : fil public filtrable par ville avec publication et réponse directe sur WhatsApp.
+- **Panier & Commandes Escrow** : application automatique du tarif gros, résumé WhatsApp, enregistrement de commande, choix du transporteur (`TSR`, `STAF`, `Rakieta`, `Retrait sur place`), validation de réception par code PIN à 4 chiffres et gestion des litiges.
+- **Boutique / Compte vendeur** : suivi des abonnements officiels (`1 Mois`, `3 Mois`, `6 Mois`, `1 An`), activation de codes prépayés (`BBK-XXXX-XXXX`), statistiques vues/clics WhatsApp, gestion du stock, édition et suppression des annonces, mode clair/sombre.
+- **Console Super-Admin** : tableau de bord, validation/refus des demandes d'abonnement, génération et suppression de codes `BBK`, modération des utilisateurs et produits, arbitrage des litiges, édition de la bannière globale et journaux d'audit.
+
+## Mode local & persistance
+
+Cette version web autonome utilise **`localStorage`** pour persister les utilisateurs, annonces, panier, commandes, avis, codes d'activation, demandes d'abonnement, favoris et thème.
+
+Comptes de démonstration pré-remplissables depuis l'onglet **Connexion** :
+- **Grossiste** : `+22670123456` / `demo`
+- **Commerçant** : `+22665889900` / `demo`
+- **Acheteur** : `+22654112233` / `demo`
+- **Super-Admin** : `+22607452674` / `admin`
+
+Codes d'activation prépayés de démonstration :
+- `BBK-2026-1001` (1 Mois)
+- `BBK-2026-3003` (3 Mois)
+
+## Développement
 
 ```bash
-psql "$DATABASE_URL" -f backend/schema_prod.sql
+npm install
+npm run dev      # Serveur Vite sur http://0.0.0.0:3000
+npm run lint     # Vérification TypeScript
+npm run build    # Build de production
 ```
-
-Tables créées : `users`, `products`, `cart_items`, `group_orders`, `orders`, `rfq_requests`, `rfq_offers`, `payment_intents`, `wallet_ledger` (UUID, triggers `updated_at` & désactivation automatique si `stock_qty = 0`, index de performance).
-
----
-
-## 2. Backend Node.js/TypeScript sur Render (`https://babako.onrender.com`)
-
-Variables d'environnement (`backend/.env.example`) :
-- `DATABASE_URL` : URI PostgreSQL SSL
-- `JWT_SECRET` : clé secrète aléatoire (64+ caractères)
-- `SUPER_ADMIN_PHONE` : numéro E.164 du fondateur (ex: `+22670000000`)
-- `CINETPAY_API_KEY`, `CINETPAY_SITE_ID`, `CINETPAY_SECRET_KEY` *(optionnelles au démarrage — Orange Money & Moov Money Burkina Faso)*
-- `ALLOWED_ORIGINS` : `https://babako.onrender.com`
-- `PUBLIC_BASE_URL` : `https://babako.onrender.com`
-
-Commandes Render :
-- Build : `cd backend && npm install && npm run build`
-- Start : `cd backend && npm start`
-
-Endpoints CinetPay :
-- `POST https://babako.onrender.com/api/payments/cinetpay/init`
-- `POST https://babako.onrender.com/api/payments/cinetpay/webhook`
-
----
-
-## 3. Application Android (`BABAKO`)
-
-- `BASE_URL` configuré dans `app/build.gradle.kts` (`BuildConfig.BASE_URL`) sur **`https://babako.onrender.com/api/`** en **Debug** et **Release**.
-- **Timeouts OkHttp 60s** (`connect`, `read`, `write`) + `retryOnConnectionFailure(true)` pour absorber le réveil à froid (cold start) de l'instance gratuite Render.
-- **Conformité Google Play** : sélecteur photo Android (`PickVisualMedia`, sans permission `READ_MEDIA_IMAGES`), Politique de Confidentialité intégrée, et suppression définitive de compte (`DELETE /api/users/me`).

@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/assets/fonts/plus_jakarta_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/assets/fonts/inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+
+  --color-emerald-primary: #0F766E;
+  --color-emerald-dark: #115E59;
+  --color-emerald-deep: #134E4A;
+  --color-emerald-soft: #CCFBF1;
+  --color-emerald-muted: #F0FDFA;
+
+  --color-amber-accent: #D97706;
+  --color-amber-dark: #B45309;
+  --color-amber-soft: #FEF3C7;
+  --color-amber-muted: #FFFBEB;
+
+  --color-bg-clean: #F8F9FA;
+  --color-surface-white: #FFFFFF;
+  --color-surface-subtle: #F1F5F9;
+  --color-border-light: #E5E7EB;
+
+  --color-ink-dark: #111827;
+  --color-ink-slate: #4B5563;
+  --color-ink-muted: #6B7280;
+
+  --color-verified-green: #15803D;
+  --color-verified-green-soft: #DCFCE7;
+
+  --color-whatsapp: #25D366;
+  --color-whatsapp-ink: #052E16;
+
+  --color-faso-red: #DC2626;
+  --color-faso-red-soft: #FEE2E2;
+
+  --color-faso-wave-blue: #0284C7;
+  --color-faso-wave-soft: #E0F2FE;
+}
+
+:root {
+  --bg-app: #F8F9FA;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #F1F5F9;
+  --border-subtle: #E5E7EB;
+  --text-primary: #111827;
+  --text-secondary: #4B5563;
+  --text-muted: #6B7280;
+  --brand-primary: #0F766E;
+  --brand-primary-soft: #CCFBF1;
+  --brand-accent: #D97706;
+  --brand-accent-soft: #FEF3C7;
+  color-scheme: light;
+}
+
+.dark {
+  --bg-app: #0B1220;
+  --surface-card: #111827;
+  --surface-subtle: #1E293B;
+  --border-subtle: #334155;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --brand-primary: #2DD4BF;
+  --brand-primary-soft: #134E4A;
+  --brand-accent: #FBBF24;
+  --brand-accent-soft: #78350F;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes pulse-halo {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.7;
+  }
+}
+
+.animate-pulse-halo {
+  animation: pulse-halo 1.8s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer {
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.14) 25%, rgba(148, 163, 184, 0.28) 50%, rgba(148, 163, 184, 0.14) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.28s ease-out both;
+}
