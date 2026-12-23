@@ -237,6 +237,13 @@ async function ensureSchemaMigrations(): Promise<void> {
        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
      )`,
     `CREATE INDEX IF NOT EXISTS idx_app_announcements_active ON app_announcements(is_active, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS admins (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       name VARCHAR(120) NOT NULL,
+       phone VARCHAR(30) UNIQUE NOT NULL,
+       password_hash TEXT NOT NULL,
+       created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+     )`,
   ];
 
   for (const sql of statements) {
@@ -438,70 +445,22 @@ app.post('/api/auth/login', async (req, res: Response) => {
   }
 });
 
-// Vérifie si le compte Super-Admin (+22607452674) est déjà initialisé en base
+// Vérifie si au moins un administrateur existe dans la table dédiée `admins`
 app.get('/api/auth/super-admin-status', async (_req, res: Response) => {
   try {
-    const founderDigits = normalizePhone(process.env.SUPER_ADMIN_PHONE || '+22607452674').replace(/\D/g, '');
-    const last8 = founderDigits.slice(-8);
-    const result = await pool.query(
-      `SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $1 LIMIT 1`,
-      [last8]
-    );
-    res.json({ initialized: result.rows.length > 0 });
+    const result = await pool.query(`SELECT COUNT(*)::int AS cnt FROM admins`);
+    res.json({ initialized: Number(result.rows[0]?.cnt || 0) > 0 });
   } catch (err) {
     console.error('super-admin-status error:', err);
     res.status(500).json({ error: 'Impossible de vérifier le statut Super-Admin.' });
   }
 });
 
-// Initialisation unique et sécurisée du compte Super-Admin si inexistant
-app.post('/api/auth/init-super-admin', async (req, res: Response) => {
-  const body = (req.body && typeof req.body === 'object') ? req.body : {};
-  const cleanPhone = normalizePhone(String(body.phone ?? process.env.SUPER_ADMIN_PHONE ?? '+22607452674'));
-  const cleanPass = String(body.password ?? '');
-  const cleanName = String(body.full_name ?? 'Super Admin BABAKO').trim() || 'Super Admin BABAKO';
-
-  if (!isFounderPhone(cleanPhone)) {
-    res.status(403).json({ error: 'Seul le numéro Super-Admin (+22607452674) peut être initialisé ici.' });
-    return;
-  }
-  if (cleanPass.length < 4) {
-    res.status(400).json({ error: 'Choisissez un mot de passe ou code PIN d’au moins 4 caractères.' });
-    return;
-  }
-
-  const last8 = cleanPhone.replace(/\D/g, '').slice(-8);
-  try {
-    const existing = await pool.query(
-      `SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $1 LIMIT 1`,
-      [last8]
-    );
-    if (existing.rows.length > 0) {
-      res.status(409).json({
-        error: 'Le compte Super-Admin (+22607452674) existe déjà. Connectez-vous avec le mot de passe ou code PIN de votre compte BABAKO.',
-      });
-      return;
-    }
-
-    const hash = await bcrypt.hash(cleanPass, 12);
-    const inserted = await pool.query(
-      `INSERT INTO users (
-         full_name, phone, password_hash, city, role, is_verified,
-         subscription_tier, subscription_status, subscription_plan
-       )
-       VALUES ($1, $2, $3, 'Ouagadougou', 'super_admin', TRUE, 'pro', 'active', '1 An')
-       RETURNING id, full_name, phone, city, role, is_verified, subscription_tier,
-                 subscription_status, subscription_plan, subscription_expires_at,
-                 rfq_credits, wallet_balance, created_at`,
-      [cleanName.slice(0, 120), '+22607452674', hash]
-    );
-    const user = inserted.rows[0];
-    const token = signToken({ userId: user.id, role: 'super_admin', phone: user.phone });
-    res.status(201).json({ token, user: publicUser(user), message: 'Compte Super-Admin initialisé avec succès !' });
-  } catch (err) {
-    console.error('init-super-admin error:', err);
-    res.status(500).json({ error: 'Erreur lors de l’initialisation du compte Super-Admin.' });
-  }
+// Route historique désactivée : utiliser POST /api/admin/register-first (table dédiée `admins`)
+app.post('/api/auth/init-super-admin', async (_req, res: Response) => {
+  res.status(403).json({
+    error: 'Utilisez l’écran d’inscription initiale de BABAKO Admin (/api/admin/register-first).',
+  });
 });
 
 app.get('/api/users/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -621,6 +580,8 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
     );
     const items = result.rows.map((row) => ({
       ...row,
+      image_url: row.image_url || '',
+      imageUrl: row.image_url || '',
       whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
       seller_verified: Boolean(row.seller_verified),
       seller_avg_rating: Number(row.seller_avg_rating || 0),
@@ -640,18 +601,23 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     title,
     category,
     description,
-    image_url,
     whatsapp_phone,
     unit_price,
     wholesale_price,
     moq,
     stock_qty,
   } = req.body;
+  const rawImageUrl = String(req.body?.image_url ?? req.body?.imageUrl ?? '').trim();
   if (!title || !category || !unit_price || Number(unit_price) <= 0 || stock_qty === undefined) {
     res.status(400).json({ error: 'Nom, catégorie, prix et stock valides requis.' });
     return;
   }
-  if (image_url && !isSafeImageUrl(String(image_url))) {
+  const lowerImg = rawImageUrl.toLowerCase();
+  if (lowerImg.startsWith('content://') || lowerImg.startsWith('file://')) {
+    res.status(400).json({ error: 'Photo locale non encodée refusée. Veuillez sélectionner la photo à nouveau.' });
+    return;
+  }
+  if (rawImageUrl && !isSafeImageUrl(rawImageUrl)) {
     res.status(400).json({ error: 'Format photo invalide (JPEG, PNG ou WebP uniquement, max 4 Mo).' });
     return;
   }
@@ -708,7 +674,7 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
         String(title).trim(),
         String(category).trim(),
         String(description || '').trim(),
-        String(image_url || '').trim(),
+        rawImageUrl,
         safeWhatsapp,
         Math.round(Number(unit_price)),
         safeWholesale ? Math.round(safeWholesale) : null,
@@ -717,7 +683,12 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
         safeStock > 0,
       ]
     );
-    res.status(201).json(inserted.rows[0]);
+    const createdRow = inserted.rows[0];
+    res.status(201).json({
+      ...createdRow,
+      image_url: createdRow.image_url || '',
+      imageUrl: createdRow.image_url || '',
+    });
   } catch (err) {
     console.error('POST /api/products error:', err);
     res.status(500).json({ error: 'Erreur publication produit.' });
@@ -775,6 +746,8 @@ app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
     );
     const items = result.rows.map((row) => ({
       ...row,
+      image_url: row.image_url || '',
+      imageUrl: row.image_url || '',
       wholesale_price: canSeeWholesale ? row.wholesale_price : null,
       moq: canSeeWholesale ? row.moq : 1,
     }));

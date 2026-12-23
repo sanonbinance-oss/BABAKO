@@ -67,6 +67,7 @@ data class ProductDto(
     val category: String,
     val description: String = "",
     @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "imageUrl") val imageUrlCamel: String = "",
     @Json(name = "unit_price") val unitPrice: Int,
     @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
     val moq: Int = 1,
@@ -77,7 +78,9 @@ data class ProductDto(
     @Json(name = "seller_avg_rating") val sellerAvgRating: Double = 0.0,
     @Json(name = "seller_review_count") val sellerReviewCount: Int = 0,
     @Json(name = "is_active") val isActive: Boolean = true
-)
+) {
+    fun resolvedImageUrl(): String = imageUrl.ifBlank { imageUrlCamel }
+}
 
 data class CreateProductRequestDto(
     val title: String,
@@ -104,6 +107,7 @@ data class CartItemDto(
     val quantity: Int,
     val title: String,
     @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "imageUrl") val imageUrlCamel: String = "",
     @Json(name = "unit_price") val unitPrice: Int,
     @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
     val moq: Int = 1,
@@ -113,7 +117,9 @@ data class CartItemDto(
     @Json(name = "seller_city") val sellerCity: String = "",
     @Json(name = "seller_phone") val sellerPhone: String = "",
     @Json(name = "whatsapp_phone") val whatsappPhone: String = ""
-)
+) {
+    fun resolvedImageUrl(): String = imageUrl.ifBlank { imageUrlCamel }
+}
 
 data class AddToCartRequestDto(@Json(name = "product_id") val productId: String, val quantity: Int)
 

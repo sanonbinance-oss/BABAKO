@@ -117,32 +117,56 @@ class AdminRepository(private val context: Context) {
     suspend fun login(phone: String, password: String): Result<AdminAuthUserDto> = safeCall {
         val normalized = normalizePhone(phone)
         val res = api.login(LoginRequestDto(phone = normalized, password = password))
-        if (!res.user.isSuperAdmin && res.user.role != "super_admin") {
-            throw IllegalStateException("Accès réservé au Super-Admin BABAKO.")
-        }
+        val name = res.admin?.name?.ifBlank { res.user.fullName }.orEmpty().ifBlank { "Administrateur" }
+        val resolvedPhone = res.admin?.phone?.ifBlank { res.user.phone }.orEmpty().ifBlank { normalized }
         cachedToken = res.token
         context.adminDataStore.edit { prefs ->
             prefs[keyToken] = res.token
-            prefs[keyName] = res.user.fullName.ifBlank { "Super Admin" }
-            prefs[keyPhone] = res.user.phone
+            prefs[keyName] = name
+            prefs[keyPhone] = resolvedPhone
         }
-        res.user
+        res.user.copy(fullName = name, phone = resolvedPhone, isSuperAdmin = true, role = "super_admin")
     }
 
-    suspend fun checkSuperAdminInitialized(): Result<Boolean> = safeCall {
-        api.getSuperAdminStatus().initialized
+    suspend fun checkAdminExists(): Result<Boolean> = safeCall {
+        api.checkAdminExists().exists
     }
 
-    suspend fun initSuperAdmin(phone: String, password: String): Result<AdminAuthUserDto> = safeCall {
+    suspend fun registerFirstAdmin(name: String, phone: String, password: String): Result<AdminAuthUserDto> = safeCall {
         val normalized = normalizePhone(phone)
-        val res = api.initSuperAdmin(InitSuperAdminRequestDto(phone = normalized, password = password))
+        val res = api.registerFirstAdmin(
+            RegisterFirstAdminRequestDto(
+                name = name.trim(),
+                phone = normalized,
+                password = password,
+            )
+        )
+        val adminName = res.admin?.name?.ifBlank { name.trim() }.orEmpty().ifBlank { name.trim() }
+        val resolvedPhone = res.admin?.phone?.ifBlank { normalized }.orEmpty().ifBlank { normalized }
         cachedToken = res.token
         context.adminDataStore.edit { prefs ->
             prefs[keyToken] = res.token
-            prefs[keyName] = res.user.fullName.ifBlank { "Super Admin" }
-            prefs[keyPhone] = res.user.phone
+            prefs[keyName] = adminName
+            prefs[keyPhone] = resolvedPhone
         }
-        res.user
+        res.user.copy(fullName = adminName, phone = resolvedPhone, isSuperAdmin = true, role = "super_admin")
+    }
+
+    suspend fun addAdmin(
+        name: String,
+        phone: String,
+        password: String,
+        currentPassword: String,
+    ): Result<String> = safeCall {
+        val normalized = normalizePhone(phone)
+        api.addAdmin(
+            AddAdminRequestDto(
+                name = name.trim(),
+                phone = normalized,
+                password = password,
+                currentPassword = currentPassword,
+            )
+        ).message
     }
 
     suspend fun logout() {

@@ -107,9 +107,12 @@ object AppUpdateManager {
                 var apkSize = 0L
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
+                    val name = asset.optString("name", "").trim()
                     val url = asset.optString("browser_download_url", "")
-                    if (name.endsWith(".apk", ignoreCase = true) && isTrustedGithubHttpsUrl(url)) {
+                    val isMainAppApk = name.startsWith("BABAKO-v", ignoreCase = true) &&
+                        !name.contains("admin", ignoreCase = true) &&
+                        name.endsWith(".apk", ignoreCase = true)
+                    if (isMainAppApk && isTrustedGithubHttpsUrl(url)) {
                         apkUrl = url
                         apkName = name
                         apkSize = asset.optLong("size", 0L)

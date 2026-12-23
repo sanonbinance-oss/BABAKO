@@ -48,9 +48,11 @@ fun decodeProductImageModel(raw: String?): Any? {
 
 fun decodeBitmapFromProductImage(raw: String?): Bitmap? {
     val trimmed = raw?.trim().orEmpty()
-    if (!isDataImageUri(trimmed)) return null
+    if (!trimmed.contains("base64,", ignoreCase = true)) return null
     return try {
-        val base64Part = trimmed.substringAfter(";base64,").replace("\\s".toRegex(), "")
+        val markerIdx = trimmed.indexOf("base64,", ignoreCase = true)
+        val base64Part = trimmed.substring(markerIdx + "base64,".length).replace("\\s".toRegex(), "")
+        if (base64Part.isEmpty()) return null
         val bytes = Base64.decode(base64Part, Base64.DEFAULT)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
@@ -59,10 +61,10 @@ fun decodeBitmapFromProductImage(raw: String?): Bitmap? {
 }
 
 /**
- * Compresses any picked photo safely (avoiding OOM) to max 800px, JPEG 75%,
+ * Compresses any picked photo safely (avoiding OOM) to max 720px, JPEG 70%,
  * and encodes it as a portable Data URI Base64 string stored directly in PostgreSQL.
  */
-fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 800, quality: Int = 75): String? {
+fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 720, quality: Int = 70): String? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->

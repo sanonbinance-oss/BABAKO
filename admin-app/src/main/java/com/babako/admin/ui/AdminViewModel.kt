@@ -1,14 +1,18 @@
 package com.babako.admin.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.babako.admin.data.ActivationCodeDto
 import com.babako.admin.data.AdminAnnouncementDto
+import com.babako.admin.data.AdminAvailableUpdate
 import com.babako.admin.data.AdminProductDto
 import com.babako.admin.data.AdminRepository
 import com.babako.admin.data.AdminReviewDto
 import com.babako.admin.data.AdminStatsDto
+import com.babako.admin.data.AdminUpdateInstallResult
+import com.babako.admin.data.AdminUpdateManager
 import com.babako.admin.data.AdminUserDto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,14 +34,24 @@ val VOUCHER_PLAN_OPTIONS = listOf(
     VoucherPlanOption("1 An", 365, "1 An · 365j"),
 )
 
+data class AdminUpdateDialogState(
+    val availableUpdate: AdminAvailableUpdate? = null,
+    val isDownloading: Boolean = false,
+    val progress: Float = 0f,
+    val needsPermission: Boolean = false,
+    val error: String? = null,
+)
+
 data class AdminUiState(
     val isCheckingSession: Boolean = true,
     val isLoggedIn: Boolean = false,
-    val superAdminInitialized: Boolean = true,
+    val adminExists: Boolean? = null,
+    val existsCheckError: String? = null,
     val adminName: String = "",
     val adminPhone: String = "",
     val darkMode: Boolean = false,
     val isLoggingIn: Boolean = false,
+    val isAddingAdmin: Boolean = false,
     val authError: String? = null,
     val isLoadingData: Boolean = false,
     val isGeneratingCode: Boolean = false,
@@ -60,6 +74,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(AdminUiState())
     val state: StateFlow<AdminUiState> = _state.asStateFlow()
+
+    private val _updateState = MutableStateFlow(AdminUpdateDialogState())
+    val updateState: StateFlow<AdminUpdateDialogState> = _updateState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -97,9 +114,69 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        refreshAdminExists()
+        checkForUpdates()
+    }
+
+    fun refreshAdminExists() {
         viewModelScope.launch {
-            repository.checkSuperAdminInitialized().onSuccess { initialized ->
-                _state.update { it.copy(superAdminInitialized = initialized) }
+            _state.update { it.copy(existsCheckError = null) }
+            repository.checkAdminExists()
+                .onSuccess { exists ->
+                    _state.update { it.copy(adminExists = exists, existsCheckError = null) }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            existsCheckError = err.message ?: "Impossible de vérifier le serveur."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            val update = AdminUpdateManager.checkForUpdate()
+            if (update != null) {
+                _updateState.value = AdminUpdateDialogState(availableUpdate = update)
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_updateState.value.isDownloading) {
+            _updateState.value = AdminUpdateDialogState()
+        }
+    }
+
+    fun startAppUpdate(context: Context) {
+        val current = _updateState.value
+        val update = current.availableUpdate ?: return
+        if (current.isDownloading) return
+
+        if (current.needsPermission) {
+            when (val result = AdminUpdateManager.launchPendingApkIfAvailable(context)) {
+                is AdminUpdateInstallResult.InstallerLaunched -> _updateState.value = AdminUpdateDialogState()
+                is AdminUpdateInstallResult.NeedsInstallPermission -> _updateState.value = current.copy(needsPermission = true)
+                is AdminUpdateInstallResult.Error -> _updateState.value = current.copy(error = result.message)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _updateState.value = current.copy(isDownloading = true, progress = 0f, error = null)
+            val result = AdminUpdateManager.downloadAndInstall(context, update) { progress ->
+                _updateState.update { it.copy(progress = progress) }
+            }
+            when (result) {
+                is AdminUpdateInstallResult.InstallerLaunched -> _updateState.value = AdminUpdateDialogState()
+                is AdminUpdateInstallResult.NeedsInstallPermission -> _updateState.update {
+                    it.copy(isDownloading = false, needsPermission = true, error = null)
+                }
+                is AdminUpdateInstallResult.Error -> _updateState.update {
+                    it.copy(isDownloading = false, error = result.message)
+                }
             }
         }
     }
@@ -156,23 +233,31 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun initSuperAdmin(phone: String, password: String) {
+    fun registerFirstAdmin(name: String, phone: String, password: String) {
+        if (name.trim().length < 2) {
+            _state.update { it.copy(authError = "Veuillez saisir votre nom (2 caractères min.).") }
+            return
+        }
+        if (phone.filter { it.isDigit() }.length < 8) {
+            _state.update { it.copy(authError = "Veuillez saisir un numéro de téléphone valide.") }
+            return
+        }
         if (password.length < 4) {
-            _state.update { it.copy(authError = "Choisissez un mot de passe ou code PIN d’au moins 4 caractères.") }
+            _state.update { it.copy(authError = "Choisissez un mot de passe d’au moins 4 caractères.") }
             return
         }
         viewModelScope.launch {
             _state.update { it.copy(isLoggingIn = true, authError = null) }
-            repository.initSuperAdmin(phone, password)
+            repository.registerFirstAdmin(name, phone, password)
                 .onSuccess { user ->
                     _state.update {
                         it.copy(
                             isLoggingIn = false,
                             isLoggedIn = true,
-                            superAdminInitialized = true,
-                            adminName = user.fullName.ifBlank { "Super Admin" },
+                            adminExists = true,
+                            adminName = user.fullName.ifBlank { name.trim() },
                             adminPhone = user.phone,
-                            feedbackMessage = "Compte Super-Admin initialisé !"
+                            feedbackMessage = "Administrateur principal enregistré et verrouillé !",
                         )
                     }
                     refreshAll()
@@ -181,7 +266,36 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             isLoggingIn = false,
-                            authError = err.message ?: "Initialisation impossible."
+                            authError = err.message ?: "Inscription impossible.",
+                        )
+                    }
+                    // Si un admin existe déjà (403), re-vérifie pour verrouiller l'écran
+                    refreshAdminExists()
+                }
+        }
+    }
+
+    fun addAdmin(name: String, phone: String, password: String, currentPassword: String) {
+        if (name.trim().length < 2 || phone.filter { it.isDigit() }.length < 8 || password.length < 4 || currentPassword.isBlank()) {
+            _state.update { it.copy(errorMessage = "Remplissez tous les champs (mot de passe 4 car. min. + votre mot de passe actuel).") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isAddingAdmin = true, errorMessage = null, feedbackMessage = null) }
+            repository.addAdmin(name, phone, password, currentPassword)
+                .onSuccess { msg ->
+                    _state.update {
+                        it.copy(
+                            isAddingAdmin = false,
+                            feedbackMessage = msg.ifBlank { "Nouvel administrateur ajouté !" },
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isAddingAdmin = false,
+                            errorMessage = err.message ?: "Impossible d’ajouter l’administrateur.",
                         )
                     }
                 }
@@ -189,7 +303,10 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
-        viewModelScope.launch { repository.logout() }
+        viewModelScope.launch {
+            repository.logout()
+            refreshAdminExists()
+        }
     }
 
     fun refreshAll() {

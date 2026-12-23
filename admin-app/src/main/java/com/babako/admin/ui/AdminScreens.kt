@@ -120,13 +120,19 @@ private enum class AdminTab(val label: String) {
 fun AdminLoginScreen(
     state: AdminUiState,
     onLogin: (String, String) -> Unit,
-    onInitSuperAdmin: (String, String) -> Unit,
+    onRegisterFirst: (name: String, phone: String, password: String) -> Unit,
+    onRetryStatus: () -> Unit,
     onClearError: () -> Unit,
     onToggleDarkMode: () -> Unit,
 ) {
+    var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("+22607452674") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+
+    val isCheckingStatus = state.adminExists == null && state.existsCheckError == null
+    val isFirstRunSetup = state.adminExists == false
+    val statusCheckFailed = state.adminExists == null && state.existsCheckError != null
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -165,13 +171,19 @@ fun AdminLoginScreen(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "BABAKO Admin",
+                text = when {
+                    isFirstRunSetup -> "Inscription Administrateur Principal"
+                    else -> "BABAKO Admin"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Espace Super-Admin · Gestion des codes et vendeurs",
+                text = when {
+                    isFirstRunSetup -> "Configuration unique et verrouillée du compte principal"
+                    else -> "Connexion Administrateur · Espace réservé"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -185,117 +197,190 @@ fun AdminLoginScreen(
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = {
-                            phone = it
-                            if (state.authError != null) onClearError()
-                        },
-                        label = { Text("Téléphone Super-Admin") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_phone_input"),
-                        shape = RoundedCornerShape(14.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            if (state.authError != null) onClearError()
-                        },
-                        label = { Text("Mot de passe") },
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showPassword) "Masquer" else "Afficher",
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_password_input"),
-                        shape = RoundedCornerShape(14.dp),
-                    )
-
-                    if (!state.authError.isNullOrBlank()) {
-                        Spacer(Modifier.height(14.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admin_auth_error_box"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    when {
+                        isCheckingStatus -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                CircularProgressIndicator()
                                 Text(
-                                    text = state.authError,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    text = "Vérification de l'espace administrateur...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                    }
 
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "Utilisez le même mot de passe ou code PIN que votre compte BABAKO (+22607452674).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { onLogin(phone, password) },
-                        enabled = !state.isLoggingIn,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("admin_login_button"),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        if (state.isLoggingIn) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Connexion en cours...")
-                        } else {
-                            Text("Se connecter", fontWeight = FontWeight.Bold)
+                        statusCheckFailed -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = state.existsCheckError ?: "Impossible de joindre le serveur.",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                                Button(
+                                    onClick = onRetryStatus,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("admin_retry_status_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("Réessayer", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
-                    }
 
-                    if (!state.superAdminInitialized) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { onInitSuperAdmin(phone, password) },
-                            enabled = !state.isLoggingIn,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("init_super_admin_button"),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text("Initialiser le compte Super-Admin", fontWeight = FontWeight.Bold)
+                        else -> {
+                            if (isFirstRunSetup) {
+                                OutlinedTextField(
+                                    value = name,
+                                    onValueChange = {
+                                        name = it
+                                        if (state.authError != null) onClearError()
+                                    },
+                                    label = { Text("Nom complet") },
+                                    placeholder = { Text("Ex. Administrateur BABAKO") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_register_name_input"),
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
+
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = {
+                                    phone = it
+                                    if (state.authError != null) onClearError()
+                                },
+                                label = { Text("Téléphone Administrateur") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_phone_input"),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = {
+                                    password = it
+                                    if (state.authError != null) onClearError()
+                                },
+                                label = {
+                                    Text(if (isFirstRunSetup) "Nouveau mot de passe" else "Mot de passe")
+                                },
+                                singleLine = true,
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (showPassword) "Masquer" else "Afficher",
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_password_input"),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+
+                            if (!state.authError.isNullOrBlank()) {
+                                Spacer(Modifier.height(14.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_auth_error_box"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = state.authError,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (isFirstRunSetup) {
+                                    "Aucun administrateur n'est encore enregistré. Ce formulaire sera verrouillé définitivement après votre inscription."
+                                } else {
+                                    "Connectez-vous avec votre téléphone et votre mot de passe administrateur."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    if (isFirstRunSetup) {
+                                        onRegisterFirst(name, phone, password)
+                                    } else {
+                                        onLogin(phone, password)
+                                    }
+                                },
+                                enabled = !state.isLoggingIn,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag(
+                                        if (isFirstRunSetup) "admin_register_first_button" else "admin_login_button"
+                                    ),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                if (state.isLoggingIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        if (isFirstRunSetup) "Création..." else "Connexion en cours..."
+                                    )
+                                } else {
+                                    Text(
+                                        if (isFirstRunSetup) "Créer mon compte Admin" else "Se connecter",
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -320,6 +405,7 @@ fun AdminMainScaffold(
     onDeleteReview: (String) -> Unit,
     onPublishAnnouncement: (String) -> Unit,
     onDeactivateAnnouncement: (String) -> Unit,
+    onAddAdmin: (name: String, phone: String, password: String, currentPassword: String) -> Unit,
     onClearFeedback: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -405,6 +491,7 @@ fun AdminMainScaffold(
                     state = state,
                     onPublishAnnouncement = onPublishAnnouncement,
                     onDeactivateAnnouncement = onDeactivateAnnouncement,
+                    onAddAdmin = onAddAdmin,
                 )
                 AdminTab.CODES -> CodesTabContent(
                     state = state,
@@ -432,11 +519,88 @@ private fun DashboardTabContent(
     state: AdminUiState,
     onPublishAnnouncement: (String) -> Unit,
     onDeactivateAnnouncement: (String) -> Unit,
+    onAddAdmin: (name: String, phone: String, password: String, currentPassword: String) -> Unit,
 ) {
     val context = LocalContext.current
     val nf = remember { NumberFormat.getNumberInstance(Locale.FRANCE) }
     var announcementDraft by rememberSaveable { mutableStateOf("") }
+    var showAddAdminDialog by remember { mutableStateOf(false) }
     val activeAnnouncement = state.announcements.firstOrNull { it.isActive }
+
+    if (showAddAdminDialog) {
+        var newName by remember { mutableStateOf("") }
+        var newPhone by remember { mutableStateOf("+226") }
+        var newPassword by remember { mutableStateOf("") }
+        var currentPassword by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddAdminDialog = false },
+            title = { Text("Ajouter un administrateur", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Confirmez votre mot de passe actuel pour autoriser la création d'un nouveau compte administrateur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Nom complet") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("add_admin_name_input"),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = newPhone,
+                        onValueChange = { newPhone = it },
+                        label = { Text("Téléphone") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth().testTag("add_admin_phone_input"),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        label = { Text("Mot de passe du nouvel admin") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("add_admin_password_input"),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it },
+                        label = { Text("Votre mot de passe actuel") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("add_admin_current_password_input"),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddAdmin(newName, newPhone, newPassword, currentPassword)
+                        showAddAdminDialog = false
+                    },
+                    enabled = !state.isAddingAdmin &&
+                        newName.trim().length >= 2 &&
+                        newPhone.filter { it.isDigit() }.length >= 8 &&
+                        newPassword.length >= 4 &&
+                        currentPassword.isNotBlank(),
+                    modifier = Modifier.testTag("add_admin_confirm_button"),
+                ) {
+                    Text(if (state.isAddingAdmin) "Ajout..." else "Confirmer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddAdminDialog = false }) { Text("Annuler") }
+            },
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -591,6 +755,20 @@ private fun DashboardTabContent(
                     user = u,
                     onRemind = { sendExpiryReminderWhatsApp(context, u) },
                 )
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = { showAddAdminDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_add_admin_button"),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Ajouter un administrateur", fontWeight = FontWeight.Bold)
             }
         }
         item { Spacer(Modifier.height(16.dp)) }

@@ -160,7 +160,7 @@ class FasoGrosRepository(
                             productId = it.productId,
                             quantity = it.quantity,
                             title = it.title,
-                            imageUrl = it.imageUrl,
+                            imageUrl = it.resolvedImageUrl(),
                             unitPrice = it.unitPrice,
                             wholesalePrice = it.wholesalePrice,
                             moq = it.moq,
@@ -317,8 +317,11 @@ class FasoGrosRepository(
     }
 
     suspend fun uploadCompressedImage(uri: Uri): AppResult<String> = withContext(Dispatchers.IO) {
-        val dataUri = compressImageToDataUri(context, uri, maxSide = 800, quality = 75)
-            ?: return@withContext AppResult.Error("Impossible de lire ou compresser la photo sélectionnée.")
+        val dataUri = compressImageToDataUri(context, uri, maxSide = 720, quality = 70)
+            ?: return@withContext AppResult.Error("Impossible de lire ou d'encoder la photo sélectionnée. Veuillez choisir une autre image.")
+        if (!dataUri.startsWith("data:image/jpeg;base64,")) {
+            return@withContext AppResult.Error("Encodage de la photo échoué. Publication bloquée.")
+        }
         AppResult.Success(dataUri)
     }
 
@@ -363,13 +366,19 @@ class FasoGrosRepository(
         moq: Int,
         stockQty: Int
     ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        val cleanImage = imageUrl.trim()
+        if (cleanImage.startsWith("content://", ignoreCase = true) ||
+            cleanImage.startsWith("file://", ignoreCase = true)
+        ) {
+            return@withContext AppResult.Error("La photo locale n'a pas pu être convertie. Veuillez la sélectionner à nouveau.")
+        }
         try {
             api.createProduct(
                 CreateProductRequestDto(
                     title = title.trim(),
                     category = category,
                     description = description.trim(),
-                    imageUrl = imageUrl.trim(),
+                    imageUrl = cleanImage,
                     whatsappPhone = whatsappPhone.trim(),
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
@@ -739,7 +748,7 @@ class FasoGrosRepository(
         title = title,
         category = category,
         description = description,
-        imageUrl = imageUrl,
+        imageUrl = resolvedImageUrl(),
         unitPrice = unitPrice,
         wholesalePrice = wholesalePrice,
         moq = moq,

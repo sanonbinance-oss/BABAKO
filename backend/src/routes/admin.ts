@@ -1,11 +1,232 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { pool } from '../db';
-import { AuthRequest, isSuperAdmin, requireAuth } from '../middleware';
+import { AuthRequest, isSuperAdmin, normalizePhone, requireAuth, signToken } from '../middleware';
 
 export const adminRouter = Router();
 
+// Helper : vérifie la correspondance des 8 derniers chiffres du téléphone (+22607452674 vs 07452674)
+function phoneLast8(raw: string): string {
+  return normalizePhone(raw).replace(/\D/g, '').slice(-8);
+}
+
+// 1. Vérifie s'il existe déjà au moins un administrateur dans la table dédiée `admins`
+adminRouter.get('/exists', async (_req: Request, res: Response) => {
+  try {
+    const result = await pool.query(`SELECT COUNT(*)::int AS cnt FROM admins`);
+    res.json({ exists: Number(result.rows[0]?.cnt || 0) > 0 });
+  } catch (err) {
+    console.error('GET /api/admin/exists error:', err);
+    res.status(500).json({ error: 'Impossible de vérifier le statut administrateur.' });
+  }
+});
+
+// 2. Inscription UNIQUE et VERROUILLÉE du tout premier Administrateur Principal
+adminRouter.post('/register-first', async (req: Request, res: Response) => {
+  const name = String(req.body?.name ?? req.body?.full_name ?? '').trim();
+  const phone = normalizePhone(String(req.body?.phone ?? ''));
+  const password = String(req.body?.password ?? '');
+
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Veuillez saisir le nom de l’administrateur (2 caractères min.).' });
+    return;
+  }
+  if (phone.replace(/\D/g, '').length < 8) {
+    res.status(400).json({ error: 'Veuillez saisir un numéro de téléphone valide.' });
+    return;
+  }
+  if (password.length < 4) {
+    res.status(400).json({ error: 'Le mot de passe doit contenir au moins 4 caractères.' });
+    return;
+  }
+
+  const formattedPhone = phone.startsWith('+')
+    ? phone
+    : phone.length === 8
+      ? `+226${phone}`
+      : phone;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Verrou atomique empêchant deux inscriptions simultanées
+    await client.query('LOCK TABLE admins IN SHARE ROW EXCLUSIVE MODE');
+    const existing = await client.query(`SELECT COUNT(*)::int AS cnt FROM admins`);
+    if (Number(existing.rows[0]?.cnt || 0) > 0) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Un administrateur principal existe déjà.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const inserted = await client.query(
+      `INSERT INTO admins (name, phone, password_hash)
+       VALUES ($1, $2, $3)
+       RETURNING id, name, phone, created_at`,
+      [name.slice(0, 120), formattedPhone, passwordHash]
+    );
+    await client.query('COMMIT');
+
+    const admin = inserted.rows[0];
+    const token = signToken({
+      userId: admin.id,
+      role: 'super_admin',
+      phone: admin.phone,
+      isAdminTable: true,
+    });
+    res.status(201).json({
+      token,
+      admin,
+      user: {
+        id: admin.id,
+        full_name: admin.name,
+        phone: admin.phone,
+        city: 'Ouagadougou',
+        role: 'super_admin',
+        is_super_admin: true,
+      },
+      message: 'Administrateur principal créé et verrouillé avec succès !',
+    });
+  } catch (err: unknown) {
+    await client.query('ROLLBACK');
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '23505') {
+      res.status(403).json({ error: 'Un administrateur principal existe déjà.' });
+      return;
+    }
+    console.error('POST /api/admin/register-first error:', err);
+    res.status(500).json({ error: 'Erreur lors de la création de l’administrateur.' });
+  } finally {
+    client.release();
+  }
+});
+
+// 3. Connexion dédiée Administrateur contre la table `admins`
+adminRouter.post('/login', async (req: Request, res: Response) => {
+  const phone = normalizePhone(String(req.body?.phone ?? ''));
+  const password = String(req.body?.password ?? '');
+  const last8 = phoneLast8(phone);
+
+  if (last8.length < 8 || !password) {
+    res.status(400).json({ error: 'Numéro de téléphone et mot de passe requis.' });
+    return;
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT id, name, phone, password_hash, created_at
+       FROM admins
+       WHERE RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 8) = $1
+       LIMIT 1`,
+      [last8]
+    );
+    if (result.rows.length === 0) {
+      res.status(401).json({ error: 'Identifiants administrateur invalides.' });
+      return;
+    }
+    const admin = result.rows[0];
+    const match = await bcrypt.compare(password, admin.password_hash);
+    if (!match) {
+      res.status(401).json({ error: 'Identifiants administrateur invalides.' });
+      return;
+    }
+
+    const token = signToken({
+      userId: admin.id,
+      role: 'super_admin',
+      phone: admin.phone,
+      isAdminTable: true,
+    });
+    res.json({
+      token,
+      admin: {
+        id: admin.id,
+        name: admin.name,
+        phone: admin.phone,
+        created_at: admin.created_at,
+      },
+      user: {
+        id: admin.id,
+        full_name: admin.name,
+        phone: admin.phone,
+        city: 'Ouagadougou',
+        role: 'super_admin',
+        is_super_admin: true,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/admin/login error:', err);
+    res.status(500).json({ error: 'Erreur lors de la connexion administrateur.' });
+  }
+});
+
+// Toutes les routes ci-dessous exigent une session Administrateur valide issue de la table `admins`
 adminRouter.use(requireAuth, isSuperAdmin);
+
+// 4. Ajouter un autre administrateur (confirmation du mot de passe actuel obligatoire)
+adminRouter.post('/add-admin', async (req: AuthRequest, res: Response) => {
+  const currentPassword = String(req.body?.current_password ?? req.body?.currentPassword ?? '');
+  const name = String(req.body?.name ?? req.body?.full_name ?? '').trim();
+  const phone = normalizePhone(String(req.body?.phone ?? ''));
+  const password = String(req.body?.password ?? '');
+
+  if (!currentPassword) {
+    res.status(400).json({ error: 'Veuillez confirmer votre mot de passe administrateur actuel.' });
+    return;
+  }
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Nom du nouvel administrateur requis.' });
+    return;
+  }
+  if (phone.replace(/\D/g, '').length < 8) {
+    res.status(400).json({ error: 'Numéro de téléphone invalide.' });
+    return;
+  }
+  if (password.length < 4) {
+    res.status(400).json({ error: 'Le mot de passe du nouvel administrateur doit contenir au moins 4 caractères.' });
+    return;
+  }
+
+  const formattedPhone = phone.startsWith('+')
+    ? phone
+    : phone.length === 8
+      ? `+226${phone}`
+      : phone;
+
+  try {
+    const meRes = await pool.query(`SELECT password_hash FROM admins WHERE id = $1`, [req.user!.userId]);
+    if (meRes.rows.length === 0) {
+      res.status(401).json({ error: 'Session administrateur invalide.' });
+      return;
+    }
+    const confirmed = await bcrypt.compare(currentPassword, meRes.rows[0].password_hash);
+    if (!confirmed) {
+      res.status(403).json({ error: 'Mot de passe actuel incorrect.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const inserted = await pool.query(
+      `INSERT INTO admins (name, phone, password_hash)
+       VALUES ($1, $2, $3)
+       RETURNING id, name, phone, created_at`,
+      [name.slice(0, 120), formattedPhone, passwordHash]
+    );
+    res.status(201).json({
+      message: 'Nouvel administrateur ajouté avec succès !',
+      admin: inserted.rows[0],
+    });
+  } catch (err: unknown) {
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '23505') {
+      res.status(409).json({ error: 'Ce numéro est déjà enregistré comme administrateur.' });
+      return;
+    }
+    console.error('POST /api/admin/add-admin error:', err);
+    res.status(500).json({ error: 'Erreur lors de l’ajout de l’administrateur.' });
+  }
+});
 
 // Liste complète des utilisateurs inscrits (avec statut d'abonnement & nombre de produits)
 adminRouter.get('/users', async (_req: AuthRequest, res: Response) => {
@@ -172,7 +393,7 @@ adminRouter.post('/codes/generate', async (req: AuthRequest, res: Response) => {
            VALUES ($1, $2, $3, $4)
            RETURNING id, code, plan_name, duration_days, is_used, used_by_user_id,
                      used_by_phone, used_by_name, used_at, created_at`,
-          [candidate, preset.planName, preset.durationDays, req.user!.userId]
+          [candidate, preset.planName, preset.durationDays, req.user?.isAdminTable ? null : req.user!.userId]
         );
         res.status(201).json({
           message: `Code ${preset.planName} (${preset.durationDays} jours) généré avec succès !`,
@@ -235,7 +456,11 @@ adminRouter.get('/products', async (_req: AuthRequest, res: Response) => {
        JOIN users u ON u.id = p.seller_id
        ORDER BY p.created_at DESC`
     );
-    res.json(result.rows);
+    res.json(result.rows.map((row) => ({
+      ...row,
+      image_url: row.image_url || '',
+      imageUrl: row.image_url || '',
+    })));
   } catch (err) {
     console.error('Admin products error:', err);
     res.status(500).json({ error: 'Erreur chargement des produits.' });
@@ -597,7 +822,7 @@ adminRouter.post('/announcements', async (req: AuthRequest, res: Response) => {
       `INSERT INTO app_announcements (message, is_active, created_by_user_id)
        VALUES ($1, TRUE, $2)
        RETURNING id, message, is_active, created_at`,
-      [message, req.user!.userId]
+      [message, req.user?.isAdminTable ? null : req.user!.userId]
     );
     await client.query('COMMIT');
     res.status(201).json({

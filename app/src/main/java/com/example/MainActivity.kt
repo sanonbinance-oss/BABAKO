@@ -132,7 +132,6 @@ private data class NavTabSpec(
 @Composable
 fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
-    val adminState by vm.adminState.collectAsStateWithLifecycle()
     val updateState by vm.updateState.collectAsStateWithLifecycle()
     val detailProduct by vm.selectedProductForDetail.collectAsStateWithLifecycle()
     val sellerStore by vm.selectedSellerStore.collectAsStateWithLifecycle()
@@ -302,7 +301,6 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                             )
                             AppTab.ACCOUNT -> AccountScreen(
                                 uiState = uiState,
-                                adminState = adminState,
                                 onLogin = vm::login,
                                 onRegister = vm::register,
                                 onClearAuthError = vm::clearAuthError,
@@ -314,13 +312,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onUpdateStock = vm::updateStock,
                                 onOpenOrders = { vm.setOrdersVisible(true) },
                                 onOpenFavorites = { vm.setFavoritesVisible(true) },
-                                onToggleDarkMode = vm::toggleDarkMode,
-                                onLoadAdmin = vm::loadAdminDashboard,
-                                onUpdateSubscription = vm::updateUserSubscription,
-                                onModerateProduct = vm::moderateProduct,
-                                onDeleteProduct = vm::deleteAdminProduct,
-                                onVerifyWholesaler = vm::verifyWholesaler,
-                                onResolveDispute = vm::resolveDispute
+                                onToggleDarkMode = vm::toggleDarkMode
                             )
                         }
                     }

@@ -1,0 +1,235 @@
+package com.babako.admin.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.babako.admin.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+data class AdminAvailableUpdate(
+    val tagName: String,
+    val versionName: String,
+    val releaseNotes: String,
+    val apkUrl: String,
+    val apkFileName: String,
+    val sizeBytes: Long,
+)
+
+sealed interface AdminUpdateInstallResult {
+    data object InstallerLaunched : AdminUpdateInstallResult
+    data object NeedsInstallPermission : AdminUpdateInstallResult
+    data class Error(val message: String) : AdminUpdateInstallResult
+}
+
+/**
+ * Independent OTA updater exclusively for BABAKO Admin.
+ * Strictly filters GitHub Release assets starting with "BABAKO-Admin-v" and ending with ".apk".
+ */
+object AdminUpdateManager {
+    private const val LATEST_RELEASE_URL =
+        "https://api.github.com/repos/sanonbinance-oss/BABAKO/releases/latest"
+    private const val UPDATE_FILE_NAME = "babako-admin-update.apk"
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private fun isTrustedGithubHttpsUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val host = uri.host?.lowercase() ?: return false
+            uri.scheme == "https" && (
+                host == "github.com" ||
+                    host == "api.github.com" ||
+                    host.endsWith(".githubusercontent.com")
+                )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun parseVersionParts(raw: String): List<Int> {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        return cleaned.split(".")
+            .map { part -> part.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+            .ifEmpty { listOf(0) }
+    }
+
+    private fun isRemoteNewer(remoteTag: String, currentVersionName: String, currentVersionCode: Int): Boolean {
+        val remoteParts = parseVersionParts(remoteTag)
+        val localParts = parseVersionParts(currentVersionName)
+        val maxLen = maxOf(remoteParts.size, localParts.size)
+        for (i in 0 until maxLen) {
+            val r = remoteParts.getOrElse(i) { 0 }
+            val l = localParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        val remoteBuild = remoteParts.lastOrNull() ?: 0
+        return remoteParts.size >= 3 && remoteBuild > currentVersionCode
+    }
+
+    suspend fun checkForUpdate(): AdminAvailableUpdate? = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(LATEST_RELEASE_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "BABAKO-Admin-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body?.string() ?: return@withContext null
+                val json = JSONObject(body)
+                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                    return@withContext null
+                }
+                val tagName = json.optString("tag_name", "").trim()
+                if (tagName.isEmpty()) return@withContext null
+
+                if (!isRemoteNewer(tagName, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) {
+                    return@withContext null
+                }
+
+                val assets = json.optJSONArray("assets") ?: return@withContext null
+                var apkUrl = ""
+                var apkName = ""
+                var apkSize = 0L
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "").trim()
+                    val url = asset.optString("browser_download_url", "")
+                    val isAdminApk = name.startsWith("BABAKO-Admin-v", ignoreCase = true) &&
+                        name.endsWith(".apk", ignoreCase = true)
+                    if (isAdminApk && isTrustedGithubHttpsUrl(url)) {
+                        apkUrl = url
+                        apkName = name
+                        apkSize = asset.optLong("size", 0L)
+                        break
+                    }
+                }
+                if (apkUrl.isEmpty()) return@withContext null
+
+                val notes = json.optString("body", "").trim()
+                    .ifEmpty { "Nouvelle version de BABAKO Admin disponible." }
+
+                AdminAvailableUpdate(
+                    tagName = tagName,
+                    versionName = tagName.removePrefix("v").removePrefix("V"),
+                    releaseNotes = notes,
+                    apkUrl = apkUrl,
+                    apkFileName = apkName,
+                    sizeBytes = apkSize,
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun downloadAndInstall(
+        context: Context,
+        update: AdminAvailableUpdate,
+        onProgress: (Float) -> Unit,
+    ): AdminUpdateInstallResult = withContext(Dispatchers.IO) {
+        if (!isTrustedGithubHttpsUrl(update.apkUrl)) {
+            return@withContext AdminUpdateInstallResult.Error("Source de mise à jour non autorisée.")
+        }
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val apkFile = File(updatesDir, UPDATE_FILE_NAME)
+
+        try {
+            val request = Request.Builder()
+                .url(update.apkUrl)
+                .header("Accept", "application/octet-stream")
+                .header("User-Agent", "BABAKO-Admin-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext AdminUpdateInstallResult.Error("Téléchargement impossible pour le moment.")
+                }
+                val body = response.body
+                    ?: return@withContext AdminUpdateInstallResult.Error("Fichier de mise à jour vide.")
+                val totalLength = body.contentLength().takeIf { it > 0 } ?: update.sizeBytes
+                var downloaded = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (totalLength > 0) {
+                                onProgress((downloaded.toFloat() / totalLength.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
+
+            if (!apkFile.exists() || apkFile.length() == 0L) {
+                return@withContext AdminUpdateInstallResult.Error("Le fichier téléchargé est incomplet.")
+            }
+
+            withContext(Dispatchers.Main) {
+                launchApkInstaller(context, apkFile)
+            }
+        } catch (_: Exception) {
+            AdminUpdateInstallResult.Error("Erreur réseau lors du téléchargement de la mise à jour.")
+        }
+    }
+
+    fun launchPendingApkIfAvailable(context: Context): AdminUpdateInstallResult {
+        val apkFile = File(File(context.cacheDir, "updates"), UPDATE_FILE_NAME)
+        if (!apkFile.exists() || apkFile.length() == 0L) {
+            return AdminUpdateInstallResult.Error("Aucun fichier de mise à jour trouvé.")
+        }
+        return launchApkInstaller(context, apkFile)
+    }
+
+    private fun launchApkInstaller(context: Context, apkFile: File): AdminUpdateInstallResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            try {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(settingsIntent)
+            } catch (_: Exception) {
+            }
+            return AdminUpdateInstallResult.NeedsInstallPermission
+        }
+
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(installIntent)
+            AdminUpdateInstallResult.InstallerLaunched
+        } catch (_: Exception) {
+            AdminUpdateInstallResult.Error("Impossible d'ouvrir l'installeur Android.")
+        }
+    }
+}

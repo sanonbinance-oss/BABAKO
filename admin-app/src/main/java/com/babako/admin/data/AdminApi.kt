@@ -13,14 +13,34 @@ data class LoginRequestDto(
     @param:Json(name = "password") val password: String,
 )
 
-data class SuperAdminStatusDto(
-    @param:Json(name = "initialized") val initialized: Boolean = true,
+data class AdminExistsResponseDto(
+    @param:Json(name = "exists") val exists: Boolean = true,
 )
 
-data class InitSuperAdminRequestDto(
+data class RegisterFirstAdminRequestDto(
+    @param:Json(name = "name") val name: String,
     @param:Json(name = "phone") val phone: String,
     @param:Json(name = "password") val password: String,
-    @param:Json(name = "full_name") val fullName: String = "Super Admin BABAKO",
+)
+
+data class AddAdminRequestDto(
+    @param:Json(name = "name") val name: String,
+    @param:Json(name = "phone") val phone: String,
+    @param:Json(name = "password") val password: String,
+    @param:Json(name = "current_password") val currentPassword: String,
+)
+
+data class AdminAccountDto(
+    @param:Json(name = "id") val id: String = "",
+    @param:Json(name = "name") val name: String = "",
+    @param:Json(name = "phone") val phone: String = "",
+)
+
+data class AdminAuthResponseDto(
+    @param:Json(name = "token") val token: String = "",
+    @param:Json(name = "admin") val admin: AdminAccountDto? = null,
+    @param:Json(name = "user") val user: AdminAuthUserDto = AdminAuthUserDto(),
+    @param:Json(name = "message") val message: String? = null,
 )
 
 data class AdminAuthUserDto(
@@ -154,14 +174,17 @@ data class ModerateProductRequestDto(
 )
 
 interface AdminApi {
-    @POST("auth/login")
-    suspend fun login(@Body body: LoginRequestDto): LoginResponseDto
+    @GET("admin/exists")
+    suspend fun checkAdminExists(): AdminExistsResponseDto
 
-    @GET("auth/super-admin-status")
-    suspend fun getSuperAdminStatus(): SuperAdminStatusDto
+    @POST("admin/register-first")
+    suspend fun registerFirstAdmin(@Body body: RegisterFirstAdminRequestDto): AdminAuthResponseDto
 
-    @POST("auth/init-super-admin")
-    suspend fun initSuperAdmin(@Body body: InitSuperAdminRequestDto): LoginResponseDto
+    @POST("admin/login")
+    suspend fun login(@Body body: LoginRequestDto): AdminAuthResponseDto
+
+    @POST("admin/add-admin")
+    suspend fun addAdmin(@Body body: AddAdminRequestDto): MessageResponseDto
 
     @GET("admin/stats")
     suspend fun getStats(): AdminStatsDto

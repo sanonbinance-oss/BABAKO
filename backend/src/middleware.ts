@@ -8,6 +8,7 @@ export interface AuthPayload {
   userId: string;
   role: UserRole;
   phone: string;
+  isAdminTable?: boolean;
 }
 
 export interface AuthRequest extends Request {
@@ -69,8 +70,8 @@ export function isSuperAdmin(req: AuthRequest, res: Response, next: NextFunction
     res.status(401).json({ error: 'Authentification requise.' });
     return;
   }
-  if (req.user.role !== 'super_admin' && !isFounderPhone(req.user.phone)) {
-    res.status(403).json({ error: 'Accès strictement réservé au Super-Admin.' });
+  if (req.user.role !== 'super_admin' || req.user.isAdminTable !== true) {
+    res.status(403).json({ error: 'Accès strictement réservé à l’Administrateur connecté via BABAKO Admin.' });
     return;
   }
   next();
@@ -88,6 +89,8 @@ export function isSafeHttpUrl(url: string): boolean {
 export function isSafeImageUrl(url: string): boolean {
   const trimmed = String(url || '').trim();
   if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('content://') || lower.startsWith('file://')) return false;
   if (isSafeHttpUrl(trimmed)) return true;
   if (trimmed.length > 6_500_000) return false;
   return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(trimmed);

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -54,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.FasoConstants
 import com.example.data.UserRole
-import com.example.data.decodeProductImageModel
+import com.example.data.decodeBitmapFromProductImage
 import com.example.data.formatFcfa
 import com.example.data.openWhatsAppChat
 import androidx.compose.material.icons.rounded.Star
@@ -93,32 +95,62 @@ import com.example.ui.theme.VerifiedGreenSoft
 import kotlin.math.roundToInt
 
 @Composable
+fun ProductImage(
+    imageData: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val trimmed = imageData?.trim().orEmpty()
+    val hasBase64 = trimmed.contains("base64,", ignoreCase = true)
+    val decodedBitmap = remember(trimmed) {
+        if (hasBase64) decodeBitmapFromProductImage(trimmed) else null
+    }
+
+    when {
+        decodedBitmap != null -> {
+            Image(
+                bitmap = decodedBitmap.asImageBitmap(),
+                contentDescription = contentDescription,
+                modifier = modifier.background(FasoSurfaceAlt),
+                contentScale = contentScale
+            )
+        }
+        trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> {
+            AsyncImage(
+                model = trimmed,
+                contentDescription = contentDescription,
+                modifier = modifier.background(FasoSurfaceAlt),
+                contentScale = contentScale
+            )
+        }
+        else -> {
+            Box(
+                modifier = modifier.background(FasoSurfaceAlt),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Inventory2,
+                    contentDescription = contentDescription,
+                    tint = FasoSlate.copy(alpha = 0.5f),
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ProductNetworkImage(
     imageUrl: String,
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    val model = remember(imageUrl) { decodeProductImageModel(imageUrl) }
-    if (model != null) {
-        AsyncImage(
-            model = model,
-            contentDescription = contentDescription,
-            modifier = modifier.background(FasoSurfaceAlt),
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        Box(
-            modifier = modifier.background(FasoSurfaceAlt),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Inventory2,
-                contentDescription = contentDescription,
-                tint = FasoSlate.copy(alpha = 0.5f),
-                modifier = Modifier.size(36.dp)
-            )
-        }
-    }
+    ProductImage(
+        imageData = imageUrl,
+        contentDescription = contentDescription,
+        modifier = modifier
+    )
 }
 
 @Composable

@@ -103,7 +103,6 @@ import com.example.data.daysRemainingFromIso
 import com.example.data.formatFcfa
 import com.example.data.formatShortDate
 import com.example.data.openWhatsAppChat
-import com.example.ui.AdminDashboardState
 import com.example.ui.FasoUiState
 import com.example.ui.components.CompactOutlinedButton
 import com.example.ui.components.RoleBadge
@@ -123,7 +122,6 @@ import java.io.File
 @Composable
 fun AccountScreen(
     uiState: FasoUiState,
-    adminState: AdminDashboardState,
     onLogin: (phone: String, password: String) -> Unit,
     onRegister: (fullName: String, phone: String, password: String, city: String, role: String) -> Unit,
     onClearAuthError: () -> Unit,
@@ -136,12 +134,6 @@ fun AccountScreen(
     onOpenOrders: () -> Unit,
     onOpenFavorites: () -> Unit,
     onToggleDarkMode: () -> Unit,
-    onLoadAdmin: () -> Unit,
-    onUpdateSubscription: (userId: String, action: String) -> Unit,
-    onModerateProduct: (productId: String, isActive: Boolean) -> Unit,
-    onDeleteProduct: (productId: String) -> Unit,
-    onVerifyWholesaler: (String) -> Unit,
-    onResolveDispute: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -149,7 +141,6 @@ fun AccountScreen(
     var showAddProductSheet by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showAdminSheet by remember { mutableStateOf(false) }
     var activationCodeInput by remember { mutableStateOf("") }
 
     Box(
@@ -755,29 +746,6 @@ fun AccountScreen(
                     }
                 }
 
-                // Super-Admin Panel
-                if (user.isSuperAdmin) {
-                    item {
-                        Button(
-                            onClick = {
-                                onLoadAdmin()
-                                showAdminSheet = true
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .height(50.dp)
-                                .testTag("open_super_admin_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberAccent),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = Color.White)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Ouvrir Panneau Super-Admin", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
                 // Logout & Privacy
                 item {
                     Card(
@@ -889,19 +857,6 @@ fun AccountScreen(
                 }
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Annuler") } }
-        )
-    }
-
-    if (showAdminSheet) {
-        AdminPanelSheet(
-            state = adminState,
-            onDismiss = { showAdminSheet = false },
-            onRefresh = onLoadAdmin,
-            onUpdateSubscription = onUpdateSubscription,
-            onModerateProduct = onModerateProduct,
-            onDeleteProduct = onDeleteProduct,
-            onVerifyWholesaler = onVerifyWholesaler,
-            onResolveDispute = onResolveDispute
         )
     }
 }
