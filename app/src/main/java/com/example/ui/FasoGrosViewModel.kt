@@ -285,7 +285,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun checkForAppUpdate() {
-        val update = AppUpdateManager.checkForUpdate()
+        val update = AppUpdateManager.checkForUpdate(getApplication())
         if (update != null) {
             _updateState.value = UpdateDialogState(availableUpdate = update)
         }
@@ -585,6 +585,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
+        originalPrice: Int? = null,
+        cashOnDelivery: Boolean = true,
         moq: Int,
         stockQty: Int
     ) {
@@ -609,6 +611,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                     whatsappPhone = whatsappPhone,
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
+                    originalPrice = originalPrice,
+                    cashOnDelivery = cashOnDelivery,
                     moq = moq,
                     stockQty = stockQty
                 )
@@ -632,6 +636,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
+        originalPrice: Int? = null,
+        cashOnDelivery: Boolean = true,
         moq: Int,
         stockQty: Int
     ) {
@@ -657,6 +663,8 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
                     whatsappPhone = whatsappPhone,
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
+                    originalPrice = originalPrice,
+                    cashOnDelivery = cashOnDelivery,
                     moq = moq,
                     stockQty = stockQty
                 )

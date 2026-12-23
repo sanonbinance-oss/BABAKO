@@ -364,6 +364,8 @@ class FasoGrosRepository(
         whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
+        originalPrice: Int? = null,
+        cashOnDelivery: Boolean = true,
         moq: Int,
         stockQty: Int
     ): AppResult<Unit> = withContext(Dispatchers.IO) {
@@ -383,6 +385,8 @@ class FasoGrosRepository(
                     whatsappPhone = whatsappPhone.trim(),
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
+                    originalPrice = originalPrice?.takeIf { it > unitPrice },
+                    cashOnDelivery = cashOnDelivery,
                     moq = moq,
                     stockQty = stockQty
                 )
@@ -413,6 +417,8 @@ class FasoGrosRepository(
         whatsappPhone: String?,
         unitPrice: Int,
         wholesalePrice: Int?,
+        originalPrice: Int? = null,
+        cashOnDelivery: Boolean = true,
         moq: Int,
         stockQty: Int
     ): AppResult<Unit> = withContext(Dispatchers.IO) {
@@ -436,6 +442,8 @@ class FasoGrosRepository(
                     whatsappPhone = whatsappPhone?.trim(),
                     unitPrice = unitPrice,
                     wholesalePrice = wholesalePrice,
+                    originalPrice = originalPrice?.takeIf { it > unitPrice },
+                    cashOnDelivery = cashOnDelivery,
                     moq = moq.coerceAtLeast(1),
                     stockQty = safeStock
                 )
@@ -808,6 +816,8 @@ class FasoGrosRepository(
         imageUrl = resolvedImageUrl(),
         unitPrice = unitPrice,
         wholesalePrice = wholesalePrice,
+        originalPrice = originalPrice,
+        cashOnDelivery = cashOnDelivery,
         moq = moq,
         stockQty = stockQty,
         isBoosted = isBoosted,

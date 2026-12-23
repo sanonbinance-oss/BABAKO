@@ -92,7 +92,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew :app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+          ./gradlew :app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
 
       - name: Build BABAKO Admin APK (:admin-app)
         shell: bash
@@ -102,7 +102,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew :admin-app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+          ./gradlew :admin-app:assembleDebug -PAPP_VERSION_CODE="$VERSION_CODE" -PAPP_VERSION_NAME="$VERSION_NAME" --no-daemon
 
       - name: Rename and verify distinct APK files
         shell: bash

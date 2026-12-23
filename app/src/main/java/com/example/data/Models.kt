@@ -67,9 +67,16 @@ object FasoConstants {
     val DEFAULT_API_URL: String = BuildConfig.BASE_URL
     const val SUPPORT_WHATSAPP_PHONE = "+22607452674"
     const val BOOST_PRICE_FCFA = 1500
-    const val PRO_PLAN_PRICE_FCFA = 10000
+    const val PRO_PLAN_PRICE_FCFA = 1500
     const val RFQ_PACK_PRICE_FCFA = 2500
     const val COMMISSION_RATE = 0.03
+
+    val PREMIUM_PLANS = listOf(
+        PremiumPlan("1 Mois", "Découverte", 30, 1500, 2000, null),
+        PremiumPlan("3 Mois", "Populaire", 90, 4000, 5500, null),
+        PremiumPlan("6 Mois", "Grossiste", 180, 7500, 10000, null),
+        PremiumPlan("1 An", "VIP / Pro", 365, 12000, 18000, "Soit 1 000 FCFA / mois")
+    )
 
     const val PRIVACY_POLICY_TEXT =
         "Politique de Confidentialité — BABAKO\n\n" +
@@ -77,6 +84,23 @@ object FasoConstants {
             "2. Finalité : mise en relation directe entre acheteurs, commerçants et grossistes au Burkina Faso, gestion des abonnements vendeurs et contact direct par appel ou WhatsApp.\n\n" +
             "3. Sécurité : vos mots de passe et codes PIN sont chiffrés, toutes les communications sont protégées et l'accès aux photos utilise le sélecteur sécurisé d'Android.\n\n" +
             "4. Vos droits : vous pouvez supprimer définitivement votre compte et vos données à tout moment depuis l'onglet Compte."
+}
+
+data class PremiumPlan(
+    val name: String,
+    val badge: String,
+    val durationDays: Int,
+    val priceFcfa: Int,
+    val oldPriceFcfa: Int,
+    val monthlyNote: String? = null
+) {
+    val savingsFcfa: Int get() = (oldPriceFcfa - priceFcfa).coerceAtLeast(0)
+}
+
+fun discountPercent(currentPrice: Int, originalPrice: Int?): Int? {
+    if (originalPrice == null || originalPrice <= currentPrice || originalPrice <= 0) return null
+    val pct = kotlin.math.round(((originalPrice - currentPrice).toDouble() / originalPrice.toDouble()) * 100.0).toInt()
+    return pct.takeIf { it >= 1 }
 }
 
 fun formatFcfa(amount: Int): String {

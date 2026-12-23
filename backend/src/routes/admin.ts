@@ -656,7 +656,7 @@ adminRouter.post('/resolve-dispute/:orderId', async (req: AuthRequest, res: Resp
 // Statistiques de revenus & indicateurs plateforme
 adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
   try {
-    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes, voucherRevRes, expiringRes, reviewsCountRes] = await Promise.all([
+    const [revenueRes, usersRes, ordersRes, disputesRes, productsRes, voucherRevRes, expiringRes, reviewsCountRes, topSellersRes, categoryStatsRes] = await Promise.all([
       pool.query(
         `SELECT
            COALESCE(SUM(CASE WHEN entry_type = 'platform_commission' THEN amount_fcfa ELSE 0 END), 0)::bigint AS commissions_fcfa,
@@ -684,10 +684,10 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       pool.query(
         `SELECT COALESCE(SUM(
            CASE
-             WHEN duration_days >= 365 THEN 15000
-             WHEN duration_days >= 180 THEN 9000
-             WHEN duration_days >= 90 THEN 5000
-             ELSE 2000
+             WHEN duration_days >= 365 THEN 12000
+             WHEN duration_days >= 180 THEN 7500
+             WHEN duration_days >= 90 THEN 4000
+             ELSE 1500
            END
          ), 0)::bigint AS voucher_revenue_fcfa
          FROM activation_codes WHERE is_used = TRUE`
@@ -704,6 +704,29 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
          LIMIT 50`
       ),
       pool.query(`SELECT COUNT(*)::int AS total_reviews FROM vendor_reviews`),
+      pool.query(
+        `SELECT u.id AS seller_id,
+                u.full_name AS seller_name,
+                u.phone AS seller_phone,
+                u.city AS city,
+                COUNT(p.id)::int AS products_count,
+                COALESCE(SUM(p.views_count), 0)::int AS total_views,
+                COALESCE(SUM(p.whatsapp_clicks), 0)::int AS total_whatsapp_clicks
+         FROM users u
+         INNER JOIN products p ON p.seller_id = u.id
+         GROUP BY u.id, u.full_name, u.phone, u.city
+         ORDER BY COALESCE(SUM(p.views_count), 0) DESC, COUNT(p.id) DESC
+         LIMIT 5`
+      ),
+      pool.query(
+        `SELECT category,
+                COUNT(*)::int AS products_count,
+                COALESCE(SUM(views_count), 0)::int AS total_views,
+                COALESCE(SUM(whatsapp_clicks), 0)::int AS total_whatsapp_clicks
+         FROM products
+         GROUP BY category
+         ORDER BY COALESCE(SUM(views_count), 0) DESC, COALESCE(SUM(whatsapp_clicks), 0) DESC`
+      ),
     ]);
 
     const r = revenueRes.rows[0];
@@ -714,7 +737,7 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       Number(r.rfq_credits_fcfa);
     const voucherRevenue = Number(voucherRevRes.rows[0]?.voucher_revenue_fcfa || 0);
     const activeSubs = Number(usersRes.rows[0].active_subscriptions || 0);
-    const estimatedRevenue = Math.max(ledgerRevenue + voucherRevenue, activeSubs * 2000);
+    const estimatedRevenue = Math.max(ledgerRevenue + voucherRevenue, activeSubs * 1500);
     const now = Date.now();
     const expiringSoonUsers = expiringRes.rows.map((u) => {
       const ms = new Date(String(u.subscription_expires_at)).getTime() - now;
@@ -750,6 +773,21 @@ adminRouter.get('/stats', async (_req: AuthRequest, res: Response) => {
       escrow_held_fcfa: Number(ordersRes.rows[0].escrow_held_fcfa),
       open_disputes: disputesRes.rows[0].open_disputes,
       expiring_soon_users: expiringSoonUsers,
+      top_sellers: topSellersRes.rows.map((s) => ({
+        seller_id: s.seller_id,
+        seller_name: s.seller_name,
+        seller_phone: s.seller_phone,
+        city: s.city,
+        products_count: Number(s.products_count || 0),
+        total_views: Number(s.total_views || 0),
+        total_whatsapp_clicks: Number(s.total_whatsapp_clicks || 0),
+      })),
+      category_stats: categoryStatsRes.rows.map((c) => ({
+        category: c.category,
+        products_count: Number(c.products_count || 0),
+        total_views: Number(c.total_views || 0),
+        total_whatsapp_clicks: Number(c.total_whatsapp_clicks || 0),
+      })),
     });
   } catch (err) {
     console.error('Admin stats error:', err);

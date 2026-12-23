@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.discountPercent
 import com.example.data.formatFcfa
 import com.example.data.local.ProductEntity
 import com.example.data.openPhoneDialer
@@ -243,10 +245,36 @@ fun ProductDetailScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                StarRatingBadge(
-                    averageRating = displayAvgRating,
-                    reviewCount = displayReviewCount
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StarRatingBadge(
+                        averageRating = displayAvgRating,
+                        reviewCount = displayReviewCount
+                    )
+                    if (product.cashOnDelivery) {
+                        Surface(
+                            color = VerifiedGreenSoft,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, VerifiedGreen.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("cod_trust_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Payments, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "Paiement à la livraison",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = VerifiedGreen
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Pricing Card (Retail + Amber Wholesale)
                 Card(
@@ -260,26 +288,50 @@ fun ProductDetailScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val promoPct = discountPercent(product.unitPrice, product.originalPrice)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            Column {
-                                Text(
-                                    text = if (wholesaleApplied) "Prix gros appliqué" else "Prix détail",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (wholesaleApplied) AmberAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (wholesaleApplied) "Prix gros appliqué" else if (promoPct != null) "Promo Flash" else "Prix détail",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (wholesaleApplied) AmberAccent else if (promoPct != null) FasoRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!wholesaleApplied && promoPct != null) {
+                                        Surface(color = FasoRed, shape = RoundedCornerShape(999.dp)) {
+                                            Text(
+                                                text = "-$promoPct%",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = formatFcfa(activeUnitPrice),
                                     style = MaterialTheme.typography.displaySmall,
-                                    color = if (wholesaleApplied) AmberAccent else MaterialTheme.colorScheme.primary
+                                    color = if (wholesaleApplied) AmberAccent else if (promoPct != null) FasoRed else MaterialTheme.colorScheme.primary
                                 )
                             }
                             if (wholesaleApplied) {
                                 Text(
                                     text = formatFcfa(product.unitPrice),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = TextDecoration.LineThrough
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (promoPct != null && product.originalPrice != null) {
+                                Text(
+                                    text = formatFcfa(product.originalPrice),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         textDecoration = TextDecoration.LineThrough
                                     ),

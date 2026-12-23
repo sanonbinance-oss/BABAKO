@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -37,6 +44,8 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
@@ -73,15 +82,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.FasoConstants
+import com.example.data.discountPercent
 import com.example.data.formatFcfa
 import com.example.data.local.ProductEntity
 import com.example.ui.FasoUiState
@@ -118,8 +130,22 @@ fun CatalogScreen(
     onOpenPublishSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var showCitySheet by remember { mutableStateOf(false) }
     val productRows = remember(uiState.filteredProducts) { uiState.filteredProducts.chunked(2) }
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                onSearchChanged(spoken)
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -258,9 +284,32 @@ fun CatalogScreen(
                             Icon(Icons.Rounded.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.primary)
                         },
                         trailingIcon = {
-                            if (uiState.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChanged("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Effacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChanged("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Effacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Dites le nom d'un produit…")
+                                        }
+                                        try {
+                                            voiceSearchLauncher.launch(intent)
+                                        } catch (_: ActivityNotFoundException) {
+                                            Toast.makeText(context, "Recherche vocale indisponible sur cet appareil.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("voice_search_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Mic,
+                                        contentDescription = "Recherche vocale",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                         },
@@ -345,6 +394,47 @@ fun CatalogScreen(
                             gradient = listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
                             accent = Color(0xFF5EEAD4),
                             onClick = onOpenRequestsTab
+                        )
+                    }
+                }
+            }
+
+            // Quick City Filter Chips (Toutes, Ouagadougou, Bobo-Dioulasso, ...)
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("quick_city_filters")
+                ) {
+                    items(FasoConstants.CITY_FILTERS) { city ->
+                        val selected = uiState.selectedCity == city
+                        val label = if (city == FasoConstants.ALL_BURKINA) "Toutes" else city
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onCitySelected(city) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AmberAccent,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                iconColor = AmberAccent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                                selectedBorderColor = AmberAccent
+                            ),
+                            shape = RoundedCornerShape(999.dp)
                         )
                     }
                 }
@@ -722,6 +812,7 @@ fun BentoProductCard(
     modifier: Modifier = Modifier
 ) {
     val hasWholesale = product.wholesalePrice != null && product.wholesalePrice > 0
+    val promoDiscount = discountPercent(product.unitPrice, product.originalPrice)
 
     Card(
         onClick = onClick,
@@ -752,6 +843,22 @@ fun BentoProductCard(
                         .padding(8.dp)
                 ) {
                     RoleBadge(roleKey = product.sellerRole)
+                }
+                if (promoDiscount != null) {
+                    Surface(
+                        color = FasoRed,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "-$promoDiscount%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 10.sp),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
                 }
                 // Heart Favorites Button (48.dp touch target)
                 Box(
@@ -813,13 +920,29 @@ fun BentoProductCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Text(
-                    text = formatFcfa(product.unitPrice),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = formatFcfa(product.unitPrice),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (promoDiscount != null) FasoRed else MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (promoDiscount != null && product.originalPrice != null) {
+                        Text(
+                            text = formatFcfa(product.originalPrice),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                textDecoration = TextDecoration.LineThrough,
+                                fontSize = 10.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
 
                 if (hasWholesale) {
                     Surface(color = AmberSoft, shape = RoundedCornerShape(8.dp)) {
@@ -853,6 +976,21 @@ fun BentoProductCard(
                     color = if (product.stockQty > 0) VerifiedGreen else FasoRed,
                     maxLines = 1
                 )
+
+                if (product.cashOnDelivery) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(Icons.Rounded.Payments, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(11.dp))
+                        Text(
+                            text = "Paiement à la livraison",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 9.5.sp),
+                            color = VerifiedGreen,
+                            maxLines = 1
+                        )
+                    }
+                }
 
                 // Clickable seller store name + city
                 Row(

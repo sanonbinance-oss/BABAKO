@@ -38,6 +38,8 @@ data class ProductEntity(
     val imageUrl: String,
     val unitPrice: Int,
     val wholesalePrice: Int?,
+    val originalPrice: Int? = null,
+    val cashOnDelivery: Boolean = true,
     val moq: Int,
     val stockQty: Int,
     val isBoosted: Boolean,

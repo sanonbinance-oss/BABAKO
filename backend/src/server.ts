@@ -191,6 +191,8 @@ async function ensureSchemaMigrations(): Promise<void> {
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_quantity INTEGER DEFAULT 1`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS original_price INTEGER`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS cash_on_delivery BOOLEAN NOT NULL DEFAULT TRUE`,
     `CREATE TABLE IF NOT EXISTS buy_requests (
        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -596,6 +598,10 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
         seller_avg_rating: Number(row.seller_avg_rating || 0),
         seller_review_count: Number(row.seller_review_count || 0),
         wholesale_price: row.wholesale_price ? Number(row.wholesale_price) : null,
+        original_price: row.original_price ? Number(row.original_price) : null,
+        cash_on_delivery: row.cash_on_delivery !== false,
+        views_count: Number(row.views_count || 0),
+        whatsapp_clicks: Number(row.whatsapp_clicks || 0),
         moq: Number(row.moq || 1),
       };
     });
@@ -614,6 +620,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     whatsapp_phone,
     unit_price,
     wholesale_price,
+    original_price,
+    cash_on_delivery,
     moq,
     stock_qty,
   } = req.body;
@@ -670,13 +678,18 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     const canSetWholesale =
       user.role === 'merchant' || user.role === 'wholesaler' || user.role === 'super_admin';
     const safeWholesale = canSetWholesale && wholesale_price ? Number(wholesale_price) : null;
+    const rawOriginalPrice = original_price !== undefined && original_price !== null && original_price !== '' ? Number(original_price) : null;
+    const safeOriginalPrice = rawOriginalPrice !== null && Number.isFinite(rawOriginalPrice) && rawOriginalPrice > Math.round(Number(unit_price))
+      ? Math.round(rawOriginalPrice)
+      : null;
+    const safeCod = typeof cash_on_delivery === 'boolean' ? cash_on_delivery : true;
     const safeMoq = canSetWholesale ? Math.max(1, Math.floor(Number(moq || 1))) : 1;
     const safeStock = Math.max(0, Math.floor(Number(stock_qty)));
     const safeWhatsapp = normalizePhone(String(whatsapp_phone || user.phone || ''));
 
     const inserted = await pool.query(
-      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, moq, stock_qty, stock_quantity, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12)
+      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, original_price, cash_on_delivery, moq, stock_qty, stock_quantity, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14)
        RETURNING *`,
       [
         req.user!.userId,
@@ -688,6 +701,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
         safeWhatsapp,
         Math.round(Number(unit_price)),
         safeWholesale ? Math.round(safeWholesale) : null,
+        safeOriginalPrice,
+        safeCod,
         safeMoq,
         safeStock,
         safeStock > 0,
@@ -700,6 +715,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
       imageUrl: createdRow.image_url || '',
       stock_qty: Number(createdRow.stock_qty ?? createdRow.stock_quantity ?? 0),
       stock_quantity: Number(createdRow.stock_qty ?? createdRow.stock_quantity ?? 0),
+      original_price: createdRow.original_price ? Number(createdRow.original_price) : null,
+      cash_on_delivery: createdRow.cash_on_delivery !== false,
       is_active: Boolean(createdRow.is_active),
       is_available: Boolean(createdRow.is_active),
       price: Number(createdRow.unit_price),
@@ -841,6 +858,23 @@ app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response
       ? normalizePhone(String(body.whatsapp_phone || ''))
       : String(existing.whatsapp_phone || '');
 
+    let nextOriginalPrice: number | null = existing.original_price ? Number(existing.original_price) : null;
+    if ('original_price' in body) {
+      if (body.original_price === null || body.original_price === '') {
+        nextOriginalPrice = null;
+      } else {
+        const parsedOrig = Number(body.original_price);
+        if (!Number.isFinite(parsedOrig)) {
+          res.status(400).json({ error: 'Ancien prix invalide.' });
+          return;
+        }
+        nextOriginalPrice = parsedOrig > nextPrice ? Math.round(parsedOrig) : null;
+      }
+    }
+    const nextCod = typeof body.cash_on_delivery === 'boolean'
+      ? body.cash_on_delivery
+      : (existing.cash_on_delivery !== false);
+
     const updated = await pool.query(
       `UPDATE products
        SET title = $1,
@@ -850,11 +884,13 @@ app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response
            whatsapp_phone = $5,
            unit_price = $6,
            wholesale_price = $7,
-           moq = $8,
-           stock_qty = $9,
-           stock_quantity = $9,
-           is_active = $10
-       WHERE id = $11
+           original_price = $8,
+           cash_on_delivery = $9,
+           moq = $10,
+           stock_qty = $11,
+           stock_quantity = $11,
+           is_active = $12
+       WHERE id = $13
        RETURNING *`,
       [
         nextTitle.slice(0, 180),
@@ -864,6 +900,8 @@ app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response
         nextWhatsapp,
         nextPrice,
         nextWholesale,
+        nextOriginalPrice,
+        nextCod,
         nextMoq,
         nextStock,
         nextActive,
@@ -877,6 +915,8 @@ app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response
       imageUrl: row.image_url || '',
       stock_qty: Number(row.stock_qty ?? row.stock_quantity ?? 0),
       stock_quantity: Number(row.stock_qty ?? row.stock_quantity ?? 0),
+      original_price: row.original_price ? Number(row.original_price) : null,
+      cash_on_delivery: row.cash_on_delivery !== false,
       is_active: Boolean(row.is_active),
       is_available: Boolean(row.is_active),
       price: Number(row.unit_price),

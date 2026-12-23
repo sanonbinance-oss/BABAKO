@@ -11,8 +11,8 @@ android {
     applicationId = "com.babako.admin"
     minSdk = 24
     targetSdk = 37
-    versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-    versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+    versionCode = ((project.findProperty("APP_VERSION_CODE") ?: project.findProperty("versionCode")) as String?)?.toIntOrNull() ?: 1
+    versionName = ((project.findProperty("APP_VERSION_NAME") ?: project.findProperty("versionName")) as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

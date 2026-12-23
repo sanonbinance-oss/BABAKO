@@ -241,6 +241,8 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NUL
 ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_quantity INTEGER DEFAULT 1;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS original_price INTEGER;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS cash_on_delivery BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- 9. Demandes d'Achat Express (Appels d'offres ouverts aux acheteurs & vendeurs)
 CREATE TABLE IF NOT EXISTS buy_requests (

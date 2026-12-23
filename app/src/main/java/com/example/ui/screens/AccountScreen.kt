@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Policy
@@ -75,6 +77,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -94,8 +97,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
@@ -103,6 +108,7 @@ import com.example.BuildConfig
 import com.example.data.FasoConstants
 import com.example.data.UserRole
 import com.example.data.daysRemainingFromIso
+import com.example.data.discountPercent
 import com.example.data.formatFcfa
 import com.example.data.formatShortDate
 import com.example.data.openWhatsAppChat
@@ -134,8 +140,8 @@ fun AccountScreen(
     onClearRedeemFeedback: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
-    onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
-    onEditProduct: (productId: String, title: String, category: String, description: String, newPhotoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
+    onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, originalPrice: Int?, cashOnDelivery: Boolean, moq: Int, stockQty: Int) -> Unit,
+    onEditProduct: (productId: String, title: String, category: String, description: String, newPhotoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, originalPrice: Int?, cashOnDelivery: Boolean, moq: Int, stockQty: Int) -> Unit,
     onDeleteProduct: (productId: String) -> Unit,
     onUpdateStock: (productId: String, newStock: Int) -> Unit,
     onOpenOrders: () -> Unit,
@@ -370,6 +376,108 @@ fun AccountScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF1F2937)
                                 )
+                                Text(
+                                    text = "Tarifs officiels BABAKO Premium",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FasoConstants.PREMIUM_PLANS.chunked(2).forEach { rowPlans ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowPlans.forEach { plan ->
+                                                val isVip = plan.name == "1 An"
+                                                val isPopular = plan.name == "3 Mois"
+                                                Surface(
+                                                    onClick = {
+                                                        val msg = "Bonjour BABAKO, je souhaite souscrire à l'offre Premium ${plan.name} (${formatFcfa(plan.priceFcfa)}).\n" +
+                                                            "Nom : ${user.fullName}\n" +
+                                                            "Téléphone : ${user.phone}\n" +
+                                                            "Profil : ${role.shortBadge}"
+                                                        openWhatsAppChat(context, FasoConstants.SUPPORT_WHATSAPP_PHONE, msg)
+                                                    },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(
+                                                        width = if (isVip || isPopular) 1.5.dp else 1.dp,
+                                                        color = if (isVip) VerifiedGreen else if (isPopular) AmberAccent else MaterialTheme.colorScheme.outline
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("premium_plan_${plan.durationDays}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = plan.name,
+                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Surface(
+                                                                color = if (isVip) VerifiedGreenSoft else AmberSoft,
+                                                                shape = RoundedCornerShape(999.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = plan.badge,
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                                    color = if (isVip) VerifiedGreen else Color(0xFF92400E),
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = formatFcfa(plan.priceFcfa),
+                                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                            color = if (isVip) VerifiedGreen else MaterialTheme.colorScheme.primary
+                                                        )
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = formatFcfa(plan.oldPriceFcfa),
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    textDecoration = TextDecoration.LineThrough
+                                                                ),
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = "-${formatFcfa(plan.savingsFcfa)}",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = FasoRed
+                                                            )
+                                                        }
+                                                        if (plan.monthlyNote != null) {
+                                                            Text(
+                                                                text = plan.monthlyNote,
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                ),
+                                                                color = VerifiedGreen
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 Button(
                                     onClick = {
                                         val msg = "Bonjour BABAKO, je souhaite activer ou renouveler mon abonnement vendeur.\n" +
@@ -388,7 +496,7 @@ fun AccountScreen(
                                     Icon(Icons.Rounded.Chat, contentDescription = null, tint = WhatsAppInk, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Renouveler via WhatsApp",
+                                        text = "Commander un code via WhatsApp",
                                         color = WhatsAppInk,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                                     )
@@ -674,23 +782,39 @@ fun AccountScreen(
                                                     testTag = "toggle_stock_${p.id}"
                                                 )
                                             }
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
+                                            val hasPremiumAnalytics = user.isSuperAdmin ||
+                                                (isSeller && !isExpired && (user.subscriptionStatus == "active" || user.subscriptionStatus == "trial"))
+                                            if (hasPremiumAnalytics) {
                                                 Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                                                    Text("${p.viewsCount} vues", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                    Text(
+                                                        text = "${p.viewsCount} vues • ${p.whatsappClicks} contacts WhatsApp",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = VerifiedGreen
+                                                    )
                                                 }
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            } else {
+                                                Surface(
+                                                    color = AmberSoft,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.fillMaxWidth()
                                                 ) {
-                                                    Icon(Icons.Rounded.Chat, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(13.dp))
-                                                    Text("${p.whatsappClicks} clics WA", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(14.dp))
+                                                        Text(
+                                                            text = "Aperçu Premium : activez un code pour voir vos vues et contacts WhatsApp",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = Color(0xFF92400E),
+                                                            maxLines = 2
+                                                        )
+                                                    }
                                                 }
                                             }
                                             Row(
@@ -910,8 +1034,8 @@ fun AccountScreen(
             isSeller = user.role != "individual",
             defaultWhatsappPhone = user.phone,
             onDismiss = { showAddProductSheet = false },
-            onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock ->
-                onCreateProduct(title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock)
+            onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, originalPrice, cod, moq, stock ->
+                onCreateProduct(title, cat, desc, uri, whatsapp, unit, wholesale, originalPrice, cod, moq, stock)
                 showAddProductSheet = false
             }
         )
@@ -922,8 +1046,8 @@ fun AccountScreen(
             product = prod,
             isSeller = user != null && user.role != "individual",
             onDismiss = { productToEdit = null },
-            onSave = { title, cat, desc, newUri, whatsapp, unit, wholesale, moq, stock ->
-                onEditProduct(prod.id, title, cat, desc, newUri, whatsapp, unit, wholesale, moq, stock)
+            onSave = { title, cat, desc, newUri, whatsapp, unit, wholesale, originalPrice, cod, moq, stock ->
+                onEditProduct(prod.id, title, cat, desc, newUri, whatsapp, unit, wholesale, originalPrice, cod, moq, stock)
                 productToEdit = null
             }
         )
@@ -1217,7 +1341,7 @@ fun AddProductProdSheet(
     isSeller: Boolean,
     defaultWhatsappPhone: String,
     onDismiss: () -> Unit,
-    onSubmit: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit
+    onSubmit: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, originalPrice: Int?, cashOnDelivery: Boolean, moq: Int, stockQty: Int) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1226,6 +1350,8 @@ fun AddProductProdSheet(
     var description by remember { mutableStateOf("") }
     var whatsappPhone by remember { mutableStateOf(defaultWhatsappPhone) }
     var unitPrice by remember { mutableStateOf("") }
+    var originalPrice by remember { mutableStateOf("") }
+    var cashOnDelivery by remember { mutableStateOf(true) }
     var wholesalePrice by remember { mutableStateOf("") }
     var moq by remember { mutableStateOf("10") }
     var stock by remember { mutableStateOf("10") }
@@ -1356,6 +1482,42 @@ fun AddProductProdSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            OutlinedTextField(
+                value = originalPrice,
+                onValueChange = { originalPrice = it.filter(Char::isDigit) },
+                label = { Text("Ancien prix barré (optionnel • Promo Flash)") },
+                supportingText = {
+                    val pct = discountPercent(unitPrice.toIntOrNull() ?: 0, originalPrice.toIntOrNull())
+                    if (pct != null) {
+                        Text("Badge affiché : -$pct%", color = FasoRed, fontWeight = FontWeight.Bold)
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Payments, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(18.dp))
+                        Text("Paiement à la livraison accepté", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    Switch(checked = cashOnDelivery, onCheckedChange = { cashOnDelivery = it })
+                }
+            }
             if (isSeller) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1406,6 +1568,8 @@ fun AddProductProdSheet(
                         whatsappPhone.trim().ifBlank { defaultWhatsappPhone },
                         parsedUnit,
                         if (isSeller) wholesalePrice.toIntOrNull() else null,
+                        originalPrice.toIntOrNull()?.takeIf { it > parsedUnit },
+                        cashOnDelivery,
                         if (isSeller) (moq.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
                         (stock.toIntOrNull() ?: 0).coerceAtLeast(0)
                     )
@@ -1437,6 +1601,8 @@ fun EditProductDialog(
         whatsappPhone: String,
         unitPrice: Int,
         wholesalePrice: Int?,
+        originalPrice: Int?,
+        cashOnDelivery: Boolean,
         moq: Int,
         stockQty: Int
     ) -> Unit
@@ -1448,6 +1614,8 @@ fun EditProductDialog(
     var description by remember(product.id) { mutableStateOf(product.description) }
     var whatsappPhone by remember(product.id) { mutableStateOf(product.whatsappPhone.ifBlank { product.sellerPhone }) }
     var unitPrice by remember(product.id) { mutableStateOf(product.unitPrice.toString()) }
+    var originalPrice by remember(product.id) { mutableStateOf(product.originalPrice?.toString().orEmpty()) }
+    var cashOnDelivery by remember(product.id) { mutableStateOf(product.cashOnDelivery) }
     var wholesalePrice by remember(product.id) { mutableStateOf(product.wholesalePrice?.toString().orEmpty()) }
     var moq by remember(product.id) { mutableStateOf(product.moq.coerceAtLeast(1).toString()) }
     var stockQtyText by remember(product.id) { mutableStateOf(product.stockQty.coerceAtLeast(0).toString()) }
@@ -1581,6 +1749,46 @@ fun EditProductDialog(
                 modifier = Modifier.fillMaxWidth().testTag("edit_product_price_input"),
                 shape = RoundedCornerShape(12.dp)
             )
+            OutlinedTextField(
+                value = originalPrice,
+                onValueChange = { originalPrice = it.filter(Char::isDigit) },
+                label = { Text("Ancien prix barré (optionnel • Promo Flash)") },
+                supportingText = {
+                    val pct = discountPercent(unitPrice.toIntOrNull() ?: 0, originalPrice.toIntOrNull())
+                    if (pct != null) {
+                        Text("Badge affiché : -$pct%", color = FasoRed, fontWeight = FontWeight.Bold)
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("edit_product_original_price_input"),
+                shape = RoundedCornerShape(12.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Payments, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(18.dp))
+                        Text("Paiement à la livraison accepté", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    Switch(
+                        checked = cashOnDelivery,
+                        onCheckedChange = { cashOnDelivery = it },
+                        modifier = Modifier.testTag("edit_product_cod_switch")
+                    )
+                }
+            }
             if (isSeller) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1703,6 +1911,8 @@ fun EditProductDialog(
                         whatsappPhone.trim(),
                         parsedUnit,
                         if (isSeller) wholesalePrice.toIntOrNull()?.takeIf { it > 0 } else null,
+                        originalPrice.toIntOrNull()?.takeIf { it > parsedUnit },
+                        cashOnDelivery,
                         if (isSeller) (moq.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
                         currentStock
                     )

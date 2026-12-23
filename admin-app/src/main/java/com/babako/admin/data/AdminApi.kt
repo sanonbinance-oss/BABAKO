@@ -66,6 +66,23 @@ data class ExpiringUserDto(
     @param:Json(name = "days_remaining") val daysRemaining: Int = 0,
 )
 
+data class TopSellerDto(
+    @param:Json(name = "seller_id") val sellerId: String = "",
+    @param:Json(name = "seller_name") val sellerName: String = "",
+    @param:Json(name = "seller_phone") val sellerPhone: String = "",
+    @param:Json(name = "city") val city: String = "",
+    @param:Json(name = "products_count") val productsCount: Int = 0,
+    @param:Json(name = "total_views") val totalViews: Int = 0,
+    @param:Json(name = "total_whatsapp_clicks") val totalWhatsappClicks: Int = 0,
+)
+
+data class CategoryStatDto(
+    @param:Json(name = "category") val category: String = "",
+    @param:Json(name = "products_count") val productsCount: Int = 0,
+    @param:Json(name = "total_views") val totalViews: Int = 0,
+    @param:Json(name = "total_whatsapp_clicks") val totalWhatsappClicks: Int = 0,
+)
+
 data class AdminStatsDto(
     @param:Json(name = "total_revenue_fcfa") val totalRevenueFcfa: Long = 0L,
     @param:Json(name = "estimated_revenue_fcfa") val estimatedRevenueFcfa: Long = 0L,
@@ -78,6 +95,8 @@ data class AdminStatsDto(
     @param:Json(name = "total_reviews") val totalReviews: Int = 0,
     @param:Json(name = "open_disputes") val openDisputes: Int = 0,
     @param:Json(name = "expiring_soon_users") val expiringSoonUsers: List<ExpiringUserDto> = emptyList(),
+    @param:Json(name = "top_sellers") val topSellers: List<TopSellerDto> = emptyList(),
+    @param:Json(name = "category_stats") val categoryStats: List<CategoryStatDto> = emptyList(),
 )
 
 data class AdminUserDto(

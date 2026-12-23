@@ -25,13 +25,16 @@ data class VoucherPlanOption(
     val planName: String,
     val durationDays: Int,
     val label: String,
+    val priceFcfa: Int,
+    val oldPriceFcfa: Int,
+    val badge: String,
 )
 
 val VOUCHER_PLAN_OPTIONS = listOf(
-    VoucherPlanOption("1 Mois", 30, "1 Mois · 30j"),
-    VoucherPlanOption("3 Mois", 90, "3 Mois · 90j"),
-    VoucherPlanOption("6 Mois", 180, "6 Mois · 180j"),
-    VoucherPlanOption("1 An", 365, "1 An · 365j"),
+    VoucherPlanOption("1 Mois", 30, "1 Mois · 1 500 FCFA", 1500, 2000, "Découverte"),
+    VoucherPlanOption("3 Mois", 90, "3 Mois · 4 000 FCFA", 4000, 5500, "Populaire"),
+    VoucherPlanOption("6 Mois", 180, "6 Mois · 7 500 FCFA", 7500, 10000, "Grossiste"),
+    VoucherPlanOption("1 An", 365, "1 An · 12 000 FCFA", 12000, 18000, "VIP / Pro"),
 )
 
 data class AdminUpdateDialogState(
@@ -137,7 +140,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() {
         viewModelScope.launch {
-            val update = AdminUpdateManager.checkForUpdate()
+            val update = AdminUpdateManager.checkForUpdate(getApplication())
             if (update != null) {
                 _updateState.value = AdminUpdateDialogState(availableUpdate = update)
             }

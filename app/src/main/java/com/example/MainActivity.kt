@@ -429,8 +429,8 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                         isSeller = user.role != "individual",
                         defaultWhatsappPhone = user.phone,
                         onDismiss = { vm.setPublishVisible(false) },
-                        onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock ->
-                            vm.createProductWithOptionalPhoto(title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock)
+                        onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, originalPrice, cashOnDelivery, moq, stock ->
+                            vm.createProductWithOptionalPhoto(title, cat, desc, uri, whatsapp, unit, wholesale, originalPrice, cashOnDelivery, moq, stock)
                             vm.setPublishVisible(false)
                         }
                     )

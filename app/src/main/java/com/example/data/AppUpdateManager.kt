@@ -64,6 +64,36 @@ object AppUpdateManager {
             .ifEmpty { listOf(0) }
     }
 
+    private fun getInstalledVersion(context: Context): Pair<Int, String> {
+        return try {
+            @Suppress("DEPRECATION")
+            val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode
+            }
+            val name = pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+            code to name
+        } catch (_: Exception) {
+            BuildConfig.VERSION_CODE to BuildConfig.VERSION_NAME
+        }
+    }
+
+    private fun clearCachedApks(context: Context) {
+        try {
+            val updatesDir = File(context.cacheDir, "updates")
+            if (updatesDir.exists()) {
+                updatesDir.listFiles()?.forEach { existing ->
+                    if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
+                        existing.delete()
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
     private fun isRemoteNewer(remoteTag: String, currentVersionName: String, currentVersionCode: Int): Boolean {
         val remoteParts = parseVersionParts(remoteTag)
         val localParts = parseVersionParts(currentVersionName)
@@ -74,17 +104,18 @@ object AppUpdateManager {
             if (r > l) return true
             if (r < l) return false
         }
-        // Si les noms semver sont égaux, vérifie si le dernier segment (numéro de build CI) dépasse VERSION_CODE
+        // Only treat as newer if remote strictly exceeds local versionCode (never trigger loop on equal version)
         val remoteBuild = remoteParts.lastOrNull() ?: 0
         return remoteParts.size >= 3 && remoteBuild > currentVersionCode
     }
 
-    suspend fun checkForUpdate(): AvailableUpdate? = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(context: Context): AvailableUpdate? = withContext(Dispatchers.IO) {
+        val (installedCode, installedName) = getInstalledVersion(context)
         try {
             val request = Request.Builder()
                 .url(LATEST_RELEASE_URL)
                 .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "BABAKO-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "BABAKO-Android/$installedName")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -92,12 +123,14 @@ object AppUpdateManager {
                 val body = response.body?.string() ?: return@withContext null
                 val json = JSONObject(body)
                 if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                    clearCachedApks(context)
                     return@withContext null
                 }
                 val tagName = json.optString("tag_name", "").trim()
                 if (tagName.isEmpty()) return@withContext null
 
-                if (!isRemoteNewer(tagName, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) {
+                if (!isRemoteNewer(tagName, installedName, installedCode)) {
+                    clearCachedApks(context)
                     return@withContext null
                 }
 

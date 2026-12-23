@@ -71,6 +71,8 @@ data class ProductDto(
     @Json(name = "imageUrl") val imageUrlCamel: String = "",
     @Json(name = "unit_price") val unitPrice: Int,
     @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    @Json(name = "original_price") val originalPrice: Int? = null,
+    @Json(name = "cash_on_delivery") val cashOnDelivery: Boolean = true,
     val moq: Int = 1,
     @Json(name = "stock_qty") val stockQty: Int,
     @Json(name = "is_boosted") val isBoosted: Boolean = false,
@@ -91,6 +93,8 @@ data class CreateProductRequestDto(
     @Json(name = "whatsapp_phone") val whatsappPhone: String = "",
     @Json(name = "unit_price") val unitPrice: Int,
     @Json(name = "wholesale_price") val wholesalePrice: Int?,
+    @Json(name = "original_price") val originalPrice: Int? = null,
+    @Json(name = "cash_on_delivery") val cashOnDelivery: Boolean = true,
     val moq: Int,
     @Json(name = "stock_qty") val stockQty: Int
 )
@@ -111,6 +115,8 @@ data class ReplaceProductRequestDto(
     @Json(name = "unit_price") val unitPrice: Int,
     val price: Int = unitPrice,
     @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    @Json(name = "original_price") val originalPrice: Int? = null,
+    @Json(name = "cash_on_delivery") val cashOnDelivery: Boolean = true,
     val moq: Int = 1,
     @Json(name = "stock_qty") val stockQty: Int,
     @Json(name = "stock_quantity") val stockQuantity: Int = stockQty,
