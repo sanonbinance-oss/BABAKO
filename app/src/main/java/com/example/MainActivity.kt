@@ -93,6 +93,7 @@ import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.GuestOnboardingShell
 import com.example.ui.screens.OrdersScreen
+import com.example.ui.screens.PremiumSubscriptionScreen
 import com.example.ui.screens.ProductDetailScreen
 import com.example.ui.screens.SellerStoreScreen
 import com.example.ui.screens.SplashIntroScreen
@@ -140,6 +141,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
     val showFavorites by vm.showFavoritesSheet.collectAsStateWithLifecycle()
     val showOrders by vm.showOrdersSheet.collectAsStateWithLifecycle()
     val showPublish by vm.showPublishSheet.collectAsStateWithLifecycle()
+    val showPremium by vm.showPremiumScreen.collectAsStateWithLifecycle()
     val vendorReviews by vm.vendorReviews.collectAsStateWithLifecycle()
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -289,7 +291,8 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onOpenFavorites = { vm.setFavoritesVisible(true) },
                                 onToggleDarkMode = vm::toggleDarkMode,
                                 onOpenRequestsTab = { currentTab = AppTab.REQUESTS },
-                                onOpenPublishSheet = openPublishAction
+                                onOpenPublishSheet = openPublishAction,
+                                onOpenPremium = { vm.setPremiumVisible(true) }
                             )
                             AppTab.REQUESTS -> BuyRequestsScreen(
                                 uiState = uiState,
@@ -321,6 +324,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onUpdateStock = vm::updateStock,
                                 onOpenOrders = { vm.setOrdersVisible(true) },
                                 onOpenFavorites = { vm.setFavoritesVisible(true) },
+                                onOpenPremium = { vm.setPremiumVisible(true) },
                                 onToggleDarkMode = vm::toggleDarkMode
                             )
                         }
@@ -440,6 +444,25 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                             vm.createProductWithOptionalPhoto(title, cat, desc, uri, whatsapp, unit, wholesale, originalPrice, cashOnDelivery, moq, stock)
                             vm.setPublishVisible(false)
                         }
+                    )
+                }
+
+                // Full-screen Premium / Abonnements overlay (accessible from Accueil & Profil/Ma Boutique)
+                AnimatedVisibility(
+                    visible = showPremium,
+                    enter = fadeIn() + slideInVertically { it / 6 },
+                    exit = fadeOut() + slideOutVertically { it / 6 }
+                ) {
+                    PremiumSubscriptionScreen(
+                        user = user,
+                        requests = uiState.mySubscriptionRequests,
+                        isSubmitting = uiState.isSubmittingSubRequest,
+                        successMessage = uiState.subRequestMessage,
+                        errorMessage = uiState.subRequestError,
+                        onSubmitRequest = vm::submitSubscriptionRequest,
+                        onRefreshRequests = vm::refreshMySubscriptionRequests,
+                        onClearFeedback = vm::clearSubRequestFeedback,
+                        onDismiss = { vm.setPremiumVisible(false) }
                     )
                 }
             }

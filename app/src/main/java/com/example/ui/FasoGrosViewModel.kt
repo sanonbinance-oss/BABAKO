@@ -183,6 +183,9 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     private val _showPublishSheet = MutableStateFlow(false)
     val showPublishSheet: StateFlow<Boolean> = _showPublishSheet.asStateFlow()
 
+    private val _showPremiumScreen = MutableStateFlow(false)
+    val showPremiumScreen: StateFlow<Boolean> = _showPremiumScreen.asStateFlow()
+
     private val _adminState = MutableStateFlow(AdminDashboardState())
     val adminState: StateFlow<AdminDashboardState> = _adminState.asStateFlow()
 
@@ -458,6 +461,13 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
     fun setFavoritesVisible(visible: Boolean) { _showFavoritesSheet.value = visible }
     fun setOrdersVisible(visible: Boolean) { _showOrdersSheet.value = visible }
     fun setPublishVisible(visible: Boolean) { _showPublishSheet.value = visible }
+    fun setPremiumVisible(visible: Boolean) {
+        _showPremiumScreen.value = visible
+        if (visible) {
+            clearSubRequestFeedback()
+            refreshMySubscriptionRequests()
+        }
+    }
 
     fun toggleFavorite(productId: String) {
         val isFav = uiState.value.favoriteIds.contains(productId)

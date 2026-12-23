@@ -151,13 +151,13 @@ fun AccountScreen(
     onUpdateStock: (productId: String, newStock: Int) -> Unit,
     onOpenOrders: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenPremium: () -> Unit,
     onToggleDarkMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val user = uiState.currentUser
     var showAddProductSheet by remember { mutableStateOf(false) }
-    var showPremiumSheet by remember { mutableStateOf(false) }
     var productToEdit by remember { mutableStateOf<ProductEntity?>(null) }
     var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -263,6 +263,18 @@ fun AccountScreen(
                 val role = UserRole.fromKey(user.role)
                 val isSeller = role == UserRole.MERCHANT || role == UserRole.WHOLESALER
                 val daysLeft = if (user.daysRemaining > 0) user.daysRemaining else daysRemainingFromIso(user.subscriptionExpiresAt)
+                val pendingSubCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
+
+                // Prominent Golden Premium CTA (always visible at top of Profil / Ma Boutique for every connected user)
+                item {
+                    PremiumGoldCtaBanner(
+                        user = user,
+                        pendingRequestsCount = pendingSubCount,
+                        onClick = onOpenPremium,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        testTag = "account_top_open_premium_button"
+                    )
+                }
                 val isExpired = isSeller && !user.isSuperAdmin &&
                     (user.subscriptionStatus == "expired" || (!user.subscriptionExpiresAt.isNullOrBlank() && daysLeft <= 0))
                 val isExpiringSoon = isSeller && !user.isSuperAdmin && !isExpired && daysLeft in 1..3
@@ -398,7 +410,7 @@ fun AccountScreen(
                                                 val isVip = plan.name == "1 An"
                                                 val isPopular = plan.name == "3 Mois"
                                                 Surface(
-                                                    onClick = { showPremiumSheet = true },
+                                                    onClick = onOpenPremium,
                                                     shape = RoundedCornerShape(14.dp),
                                                     color = MaterialTheme.colorScheme.surface,
                                                     border = BorderStroke(
@@ -479,7 +491,7 @@ fun AccountScreen(
                                     }
                                 }
                                 Button(
-                                    onClick = { showPremiumSheet = true },
+                                    onClick = onOpenPremium,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
@@ -1057,28 +1069,6 @@ fun AccountScreen(
                 showAddProductSheet = false
             }
         )
-    }
-
-    if (showPremiumSheet && user != null) {
-        Dialog(
-            onDismissRequest = { showPremiumSheet = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            PremiumSubscriptionScreen(
-                user = user,
-                requests = uiState.mySubscriptionRequests,
-                isSubmitting = uiState.isSubmittingSubRequest,
-                successMessage = uiState.subRequestMessage,
-                errorMessage = uiState.subRequestError,
-                onSubmitRequest = onSubmitSubscriptionRequest,
-                onRefreshRequests = onRefreshSubscriptionRequests,
-                onClearFeedback = onClearSubRequestFeedback,
-                onDismiss = { showPremiumSheet = false }
-            )
-        }
     }
 
     productToEdit?.let { prod ->

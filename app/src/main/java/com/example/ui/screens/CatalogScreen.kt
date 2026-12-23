@@ -130,6 +130,7 @@ fun CatalogScreen(
     onToggleDarkMode: () -> Unit,
     onOpenRequestsTab: () -> Unit,
     onOpenPublishSheet: () -> Unit,
+    onOpenPremium: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -325,6 +326,20 @@ fun CatalogScreen(
                             focusedTextColor = MaterialTheme.colorScheme.onSurface,
                             unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         )
+                    )
+                }
+            }
+
+            // Prominent Golden Premium CTA (always visible at top of Accueil for every connected user)
+            if (uiState.currentUser != null) {
+                item {
+                    val pendingCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
+                    PremiumGoldCtaBanner(
+                        user = uiState.currentUser,
+                        pendingRequestsCount = pendingCount,
+                        onClick = onOpenPremium,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        testTag = "home_open_premium_button"
                     )
                 }
             }
