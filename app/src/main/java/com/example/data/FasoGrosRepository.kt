@@ -41,6 +41,7 @@ import com.example.data.remote.LoginRequestDto
 import com.example.data.remote.ProductDto
 import com.example.data.remote.RedeemCodeRequestDto
 import com.example.data.remote.RegisterRequestDto
+import com.example.data.remote.ReplaceProductRequestDto
 import com.example.data.remote.ResolveDisputeRequestDto
 import com.example.data.remote.ShipOrderRequestDto
 import com.example.data.remote.SubmitReviewRequestDto
@@ -398,6 +399,62 @@ class FasoGrosRepository(
             api.updateProduct(productId, UpdateProductRequestDto(stockQty = stockQty, isActive = stockQty > 0))
             refreshAll()
             AppResult.Success(Unit, "Stock mis à jour ($stockQty).")
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun updateProductFull(
+        productId: String,
+        title: String,
+        category: String,
+        description: String,
+        newImageDataUri: String?,
+        whatsappPhone: String?,
+        unitPrice: Int,
+        wholesalePrice: Int?,
+        moq: Int,
+        stockQty: Int
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        val cleanImage = newImageDataUri?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanImage != null && (
+                cleanImage.startsWith("content://", ignoreCase = true) ||
+                    cleanImage.startsWith("file://", ignoreCase = true)
+                )
+        ) {
+            return@withContext AppResult.Error("La nouvelle photo locale n'a pas pu être convertie. Veuillez réessayer.")
+        }
+        val safeStock = stockQty.coerceAtLeast(0)
+        try {
+            api.replaceProduct(
+                id = productId,
+                body = ReplaceProductRequestDto(
+                    title = title.trim(),
+                    category = category,
+                    description = description.trim(),
+                    imageUrl = cleanImage,
+                    whatsappPhone = whatsappPhone?.trim(),
+                    unitPrice = unitPrice,
+                    wholesalePrice = wholesalePrice,
+                    moq = moq.coerceAtLeast(1),
+                    stockQty = safeStock
+                )
+            )
+            refreshAll()
+            AppResult.Success(
+                Unit,
+                if (safeStock == 0) "Produit mis à jour (Rupture de stock)." else "Produit mis à jour avec succès !"
+            )
+        } catch (e: Exception) {
+            AppResult.Error(parseError(e))
+        }
+    }
+
+    suspend fun deleteProduct(productId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.deleteProduct(productId)
+            refreshAll()
+            AppResult.Success(Unit, res.message ?: "Produit supprimé.")
         } catch (e: Exception) {
             AppResult.Error(parseError(e))
         }

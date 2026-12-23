@@ -112,8 +112,8 @@ object AdminUpdateManager {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "").trim()
                     val url = asset.optString("browser_download_url", "")
-                    val isAdminApk = name.startsWith("BABAKO-Admin-v", ignoreCase = true) &&
-                        name.endsWith(".apk", ignoreCase = true)
+                    val isAdminApk = name.startsWith("BABAKO-Admin-v") &&
+                        name.endsWith(".apk")
                     if (isAdminApk && isTrustedGithubHttpsUrl(url)) {
                         apkUrl = url
                         apkName = name
@@ -150,6 +150,11 @@ object AdminUpdateManager {
         }
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val apkFile = File(updatesDir, UPDATE_FILE_NAME)
+        updatesDir.listFiles()?.forEach { existing ->
+            if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
+                existing.delete()
+            }
+        }
 
         try {
             val request = Request.Builder()

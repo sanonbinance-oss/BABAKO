@@ -623,6 +623,54 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun editProductWithOptionalPhoto(
+        productId: String,
+        title: String,
+        category: String,
+        description: String,
+        newPhotoUri: Uri?,
+        whatsappPhone: String,
+        unitPrice: Int,
+        wholesalePrice: Int?,
+        moq: Int,
+        stockQty: Int
+    ) {
+        if (!requireSignedIn()) return
+        viewModelScope.launch {
+            var newImageDataUri: String? = null
+            if (newPhotoUri != null) {
+                when (val uploadRes = repository.uploadCompressedImage(newPhotoUri)) {
+                    is AppResult.Success -> newImageDataUri = uploadRes.data
+                    is AppResult.Error -> {
+                        emit(uploadRes.message, isError = true)
+                        return@launch
+                    }
+                }
+            }
+            handleResult(
+                repository.updateProductFull(
+                    productId = productId,
+                    title = title,
+                    category = category,
+                    description = description,
+                    newImageDataUri = newImageDataUri,
+                    whatsappPhone = whatsappPhone,
+                    unitPrice = unitPrice,
+                    wholesalePrice = wholesalePrice,
+                    moq = moq,
+                    stockQty = stockQty
+                )
+            )
+        }
+    }
+
+    fun deleteOwnProduct(productId: String) {
+        if (!requireSignedIn()) return
+        viewModelScope.launch {
+            handleResult(repository.deleteProduct(productId))
+        }
+    }
+
     fun initiatePayment(purpose: String, targetId: String? = null) {
         if (!requireSignedIn()) return
         viewModelScope.launch {

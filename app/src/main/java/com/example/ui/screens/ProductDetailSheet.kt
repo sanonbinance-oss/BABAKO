@@ -78,6 +78,7 @@ import com.example.ui.theme.AmberDark
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.FasoRed
 import com.example.ui.theme.VerifiedGreen
+import com.example.ui.theme.VerifiedGreenSoft
 import com.example.ui.theme.WhatsAppBrand
 import com.example.ui.theme.WhatsAppInk
 
@@ -339,13 +340,19 @@ fun ProductDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Quantité", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text(
-                                    text = if (product.stockQty > 0) "Stock : ${product.stockQty} dispo" else "En rupture de stock",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (product.stockQty > 0) VerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Surface(
+                                    color = if (product.stockQty > 0) VerifiedGreenSoft else FasoRed.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = if (product.stockQty > 0) "En stock : ${product.stockQty}" else "Rupture de stock",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (product.stockQty > 0) VerifiedGreen else FasoRed,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                             QuantityStepper(
                                 value = quantity,

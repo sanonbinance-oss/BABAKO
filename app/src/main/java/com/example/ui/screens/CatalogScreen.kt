@@ -847,6 +847,13 @@ fun BentoProductCard(
                     compact = true
                 )
 
+                Text(
+                    text = if (product.stockQty > 0) "En stock : ${product.stockQty}" else "Rupture de stock",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                    color = if (product.stockQty > 0) VerifiedGreen else FasoRed,
+                    maxLines = 1
+                )
+
                 // Clickable seller store name + city
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

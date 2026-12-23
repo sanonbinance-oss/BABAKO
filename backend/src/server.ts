@@ -190,6 +190,7 @@ async function ensureSchemaMigrations(): Promise<void> {
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT ''`,
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_quantity INTEGER DEFAULT 1`,
     `CREATE TABLE IF NOT EXISTS buy_requests (
        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -578,17 +579,26 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
                 p.created_at DESC`,
       params
     );
-    const items = result.rows.map((row) => ({
-      ...row,
-      image_url: row.image_url || '',
-      imageUrl: row.image_url || '',
-      whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
-      seller_verified: Boolean(row.seller_verified),
-      seller_avg_rating: Number(row.seller_avg_rating || 0),
-      seller_review_count: Number(row.seller_review_count || 0),
-      wholesale_price: row.wholesale_price ? Number(row.wholesale_price) : null,
-      moq: Number(row.moq || 1),
-    }));
+    const items = result.rows.map((row) => {
+      const effectiveStock = Math.max(0, Number(row.stock_qty ?? row.stock_quantity ?? 0));
+      const effectiveActive = effectiveStock > 0 && Boolean(row.is_active);
+      return {
+        ...row,
+        image_url: row.image_url || '',
+        imageUrl: row.image_url || '',
+        stock_qty: effectiveStock,
+        stock_quantity: effectiveStock,
+        is_active: effectiveActive,
+        is_available: effectiveActive,
+        price: Number(row.unit_price),
+        whatsapp_phone: row.whatsapp_phone || row.seller_phone || '',
+        seller_verified: Boolean(row.seller_verified),
+        seller_avg_rating: Number(row.seller_avg_rating || 0),
+        seller_review_count: Number(row.seller_review_count || 0),
+        wholesale_price: row.wholesale_price ? Number(row.wholesale_price) : null,
+        moq: Number(row.moq || 1),
+      };
+    });
     res.status(200).json(items);
   } catch (err) {
     console.error('GET /api/products error:', err);
@@ -665,8 +675,8 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     const safeWhatsapp = normalizePhone(String(whatsapp_phone || user.phone || ''));
 
     const inserted = await pool.query(
-      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, moq, stock_qty, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `INSERT INTO products (seller_id, seller_role, title, category, description, image_url, whatsapp_phone, unit_price, wholesale_price, moq, stock_qty, stock_quantity, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12)
        RETURNING *`,
       [
         req.user!.userId,
@@ -688,6 +698,11 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
       ...createdRow,
       image_url: createdRow.image_url || '',
       imageUrl: createdRow.image_url || '',
+      stock_qty: Number(createdRow.stock_qty ?? createdRow.stock_quantity ?? 0),
+      stock_quantity: Number(createdRow.stock_qty ?? createdRow.stock_quantity ?? 0),
+      is_active: Boolean(createdRow.is_active),
+      is_available: Boolean(createdRow.is_active),
+      price: Number(createdRow.unit_price),
     });
   } catch (err) {
     console.error('POST /api/products error:', err);
@@ -696,19 +711,35 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
 });
 
 app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response) => {
-  const { stock_qty, unit_price, is_active } = req.body;
+  const { unit_price, is_active } = req.body;
+  const rawStock = req.body?.stock_qty ?? req.body?.stock_quantity;
+  const parsedStock = rawStock !== undefined ? Number(rawStock) : undefined;
+  if (parsedStock !== undefined && !Number.isFinite(parsedStock)) {
+    res.status(400).json({ error: 'Quantité en stock invalide.' });
+    return;
+  }
+  const nextStock = parsedStock !== undefined ? Math.max(0, Math.floor(parsedStock)) : null;
+  const parsedUnitPrice = unit_price !== undefined ? Number(unit_price) : undefined;
+  if (parsedUnitPrice !== undefined && (!Number.isFinite(parsedUnitPrice) || parsedUnitPrice <= 0)) {
+    res.status(400).json({ error: 'Prix détail invalide (> 0).' });
+    return;
+  }
+  const nextActive = nextStock === 0
+    ? false
+    : (typeof is_active === 'boolean' ? is_active : (nextStock !== null && nextStock > 0 ? true : null));
   try {
     const updated = await pool.query(
       `UPDATE products
        SET stock_qty = COALESCE($1, stock_qty),
+           stock_quantity = COALESCE($1, stock_quantity),
            unit_price = COALESCE($2, unit_price),
            is_active = COALESCE($3, is_active)
        WHERE id = $4 AND seller_id = $5
        RETURNING *`,
       [
-        stock_qty !== undefined ? Math.max(0, Number(stock_qty)) : null,
-        unit_price !== undefined ? Math.max(1, Math.round(Number(unit_price))) : null,
-        typeof is_active === 'boolean' ? is_active : null,
+        nextStock,
+        parsedUnitPrice !== undefined ? Math.max(1, Math.round(parsedUnitPrice)) : null,
+        nextActive,
         req.params.id,
         req.user!.userId,
       ]
@@ -721,6 +752,172 @@ app.patch('/api/products/:id', requireAuth, async (req: AuthRequest, res: Respon
   } catch (err) {
     console.error('PATCH /api/products/:id error:', err);
     res.status(500).json({ error: 'Erreur mise à jour produit.' });
+  }
+});
+
+// Modification / Remplacement complet d'un produit (sécurisé par propriétaire ou Super-Admin)
+app.put('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const productId = req.params.id;
+  try {
+    const existingRes = await pool.query(`SELECT * FROM products WHERE id = $1`, [productId]);
+    if (existingRes.rows.length === 0) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const existing = existingRes.rows[0];
+    const isOwner = String(existing.seller_id) === String(req.user!.userId);
+    const isAdmin = req.user!.role === 'super_admin';
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({ error: 'Vous ne pouvez modifier que vos propres produits.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    const rawTitle = body.title ?? body.name;
+    const nextTitle = rawTitle !== undefined ? String(rawTitle).trim() : String(existing.title);
+    const nextCategory = body.category !== undefined ? String(body.category).trim() : String(existing.category);
+    const nextDescription = body.description !== undefined ? String(body.description).trim() : String(existing.description || '');
+
+    const rawPrice = body.unit_price ?? body.price;
+    const nextPrice = rawPrice !== undefined ? Math.round(Number(rawPrice)) : Number(existing.unit_price);
+    if (!nextTitle || !nextCategory || !Number.isFinite(nextPrice) || nextPrice <= 0) {
+      res.status(400).json({ error: 'Nom, catégorie et prix détail valide (> 0) requis.' });
+      return;
+    }
+
+    let nextWholesale: number | null = existing.wholesale_price !== null ? Number(existing.wholesale_price) : null;
+    if ('wholesale_price' in body) {
+      if (body.wholesale_price === null || body.wholesale_price === '') {
+        nextWholesale = null;
+      } else {
+        const parsedWholesale = Number(body.wholesale_price);
+        if (!Number.isFinite(parsedWholesale)) {
+          res.status(400).json({ error: 'Prix de gros invalide.' });
+          return;
+        }
+        nextWholesale = parsedWholesale <= 0 ? null : Math.round(parsedWholesale);
+      }
+    }
+
+    const parsedMoq = body.moq !== undefined ? Number(body.moq) : undefined;
+    if (parsedMoq !== undefined && !Number.isFinite(parsedMoq)) {
+      res.status(400).json({ error: 'Quantité minimum (MOQ) invalide.' });
+      return;
+    }
+    const nextMoq = parsedMoq !== undefined ? Math.max(1, Math.floor(parsedMoq)) : Number(existing.moq || 1);
+    const rawStock = body.stock_qty ?? body.stock_quantity;
+    const parsedStock = rawStock !== undefined ? Number(rawStock) : undefined;
+    if (parsedStock !== undefined && !Number.isFinite(parsedStock)) {
+      res.status(400).json({ error: 'Quantité en stock invalide.' });
+      return;
+    }
+    const nextStock = parsedStock !== undefined
+      ? Math.max(0, Math.floor(parsedStock))
+      : Math.max(0, Number(existing.stock_qty ?? existing.stock_quantity ?? 0));
+
+    // Synchronisation automatique rupture de stock / disponible
+    const explicitAvail = body.is_active ?? body.is_available;
+    const nextActive = nextStock === 0
+      ? false
+      : (typeof explicitAvail === 'boolean' ? explicitAvail : true);
+
+    const candidateImage = body.image_url ?? body.imageUrl;
+    let nextImageUrl = String(existing.image_url || '');
+    if (typeof candidateImage === 'string' && candidateImage.trim().length > 0) {
+      const trimmedImg = candidateImage.trim();
+      const lowerImg = trimmedImg.toLowerCase();
+      if (lowerImg.startsWith('content://') || lowerImg.startsWith('file://')) {
+        res.status(400).json({ error: 'Photo locale non encodée refusée. Veuillez sélectionner la photo à nouveau.' });
+        return;
+      }
+      if (!isSafeImageUrl(trimmedImg)) {
+        res.status(400).json({ error: 'Format photo invalide (JPEG, PNG ou WebP uniquement, max 4 Mo).' });
+        return;
+      }
+      nextImageUrl = trimmedImg;
+    }
+
+    const nextWhatsapp = body.whatsapp_phone !== undefined
+      ? normalizePhone(String(body.whatsapp_phone || ''))
+      : String(existing.whatsapp_phone || '');
+
+    const updated = await pool.query(
+      `UPDATE products
+       SET title = $1,
+           category = $2,
+           description = $3,
+           image_url = $4,
+           whatsapp_phone = $5,
+           unit_price = $6,
+           wholesale_price = $7,
+           moq = $8,
+           stock_qty = $9,
+           stock_quantity = $9,
+           is_active = $10
+       WHERE id = $11
+       RETURNING *`,
+      [
+        nextTitle.slice(0, 180),
+        nextCategory.slice(0, 80),
+        nextDescription,
+        nextImageUrl,
+        nextWhatsapp,
+        nextPrice,
+        nextWholesale,
+        nextMoq,
+        nextStock,
+        nextActive,
+        productId,
+      ]
+    );
+    const row = updated.rows[0];
+    res.json({
+      ...row,
+      image_url: row.image_url || '',
+      imageUrl: row.image_url || '',
+      stock_qty: Number(row.stock_qty ?? row.stock_quantity ?? 0),
+      stock_quantity: Number(row.stock_qty ?? row.stock_quantity ?? 0),
+      is_active: Boolean(row.is_active),
+      is_available: Boolean(row.is_active),
+      price: Number(row.unit_price),
+    });
+  } catch (err) {
+    console.error('PUT /api/products/:id error:', err);
+    res.status(500).json({ error: 'Erreur lors de la modification du produit.' });
+  }
+});
+
+// Suppression d'un produit (sécurisé par propriétaire ou Super-Admin)
+app.delete('/api/products/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const productId = req.params.id;
+  try {
+    const existingRes = await pool.query(`SELECT id, seller_id FROM products WHERE id = $1`, [productId]);
+    if (existingRes.rows.length === 0) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const existing = existingRes.rows[0];
+    const isOwner = String(existing.seller_id) === String(req.user!.userId);
+    const isAdmin = req.user!.role === 'super_admin';
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({ error: 'Vous ne pouvez supprimer que vos propres produits.' });
+      return;
+    }
+
+    await pool.query(`DELETE FROM products WHERE id = $1`, [productId]);
+    res.json({ message: 'Produit supprimé définitivement.' });
+  } catch (err: unknown) {
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '23503') {
+      await pool.query(
+        `UPDATE products SET stock_qty = 0, stock_quantity = 0, is_active = FALSE WHERE id = $1`,
+        [productId]
+      );
+      res.json({ message: 'Produit lié à une commande : il a été retiré du catalogue (Rupture de stock).' });
+      return;
+    }
+    console.error('DELETE /api/products/:id error:', err);
+    res.status(500).json({ error: 'Erreur lors de la suppression du produit.' });
   }
 });
 

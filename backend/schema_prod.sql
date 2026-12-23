@@ -240,6 +240,7 @@ ALTER TABLE users DROP CONSTRAINT IF EXISTS users_city_check;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '';
 ALTER TABLE products ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS whatsapp_clicks INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_quantity INTEGER DEFAULT 1;
 
 -- 9. Demandes d'Achat Express (Appels d'offres ouverts aux acheteurs & vendeurs)
 CREATE TABLE IF NOT EXISTS buy_requests (

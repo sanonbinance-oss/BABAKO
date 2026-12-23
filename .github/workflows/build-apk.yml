@@ -84,7 +84,7 @@ jobs:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
         run: chmod +x "$PROJECT_DIR/gradlew"
 
-      - name: Build BABAKO and BABAKO Admin Debug APKs
+      - name: Build BABAKO main APK (:app)
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
@@ -92,9 +92,19 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew :app:assembleDebug :admin-app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+          ./gradlew :app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
 
-      - name: Prepare versioned APK files
+      - name: Build BABAKO Admin APK (:admin-app)
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew :admin-app:assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --no-daemon
+
+      - name: Rename and verify distinct APK files
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.android_dir.outputs.dir }}
@@ -103,6 +113,15 @@ jobs:
         run: |
           cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APP_APK"
           cp "$PROJECT_DIR/admin-app/build/outputs/apk/debug/admin-app-debug.apk" "$ADMIN_APK"
+          HASH_APP=$(sha256sum "$APP_APK" | awk '{print $1}')
+          HASH_ADMIN=$(sha256sum "$ADMIN_APK" | awk '{print $1}')
+          echo "SHA256 $APP_APK = $HASH_APP"
+          echo "SHA256 $ADMIN_APK = $HASH_ADMIN"
+          if [ "$HASH_APP" = "$HASH_ADMIN" ]; then
+            echo "ERREUR CRITIQUE : Les deux APK sont identiques !" >&2
+            exit 1
+          fi
+          ls -lh "$APP_APK" "$ADMIN_APK"
 
       - name: Upload BABAKO Debug APK artifact
         uses: actions/upload-artifact@v4

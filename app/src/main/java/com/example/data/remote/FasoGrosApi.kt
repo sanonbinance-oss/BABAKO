@@ -16,6 +16,7 @@ import retrofit2.http.GET
 import retrofit2.http.Multipart
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -98,6 +99,23 @@ data class UpdateProductRequestDto(
     @Json(name = "stock_qty") val stockQty: Int? = null,
     @Json(name = "unit_price") val unitPrice: Int? = null,
     @Json(name = "is_active") val isActive: Boolean? = null
+)
+
+data class ReplaceProductRequestDto(
+    val title: String,
+    val name: String = title,
+    val category: String,
+    val description: String,
+    @Json(name = "image_url") val imageUrl: String? = null,
+    @Json(name = "whatsapp_phone") val whatsappPhone: String? = null,
+    @Json(name = "unit_price") val unitPrice: Int,
+    val price: Int = unitPrice,
+    @Json(name = "wholesale_price") val wholesalePrice: Int? = null,
+    val moq: Int = 1,
+    @Json(name = "stock_qty") val stockQty: Int,
+    @Json(name = "stock_quantity") val stockQuantity: Int = stockQty,
+    @Json(name = "is_active") val isActive: Boolean = stockQty > 0,
+    @Json(name = "is_available") val isAvailable: Boolean = stockQty > 0
 )
 
 data class UploadImageResponseDto(@Json(name = "image_url") val imageUrl: String)
@@ -424,6 +442,15 @@ interface FasoGrosApiService {
         @Path("id") id: String,
         @Body body: UpdateProductRequestDto
     ): ProductDto
+
+    @PUT("products/{id}")
+    suspend fun replaceProduct(
+        @Path("id") id: String,
+        @Body body: ReplaceProductRequestDto
+    ): ProductDto
+
+    @DELETE("products/{id}")
+    suspend fun deleteProduct(@Path("id") id: String): MessageResponseDto
 
     @Multipart
     @POST("uploads/product-image")

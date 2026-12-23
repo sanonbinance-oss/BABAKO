@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LightMode
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
@@ -103,8 +106,10 @@ import com.example.data.daysRemainingFromIso
 import com.example.data.formatFcfa
 import com.example.data.formatShortDate
 import com.example.data.openWhatsAppChat
+import com.example.data.local.ProductEntity
 import com.example.ui.FasoUiState
 import com.example.ui.components.CompactOutlinedButton
+import com.example.ui.components.ProductImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.AmberAccent
@@ -130,6 +135,8 @@ fun AccountScreen(
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
+    onEditProduct: (productId: String, title: String, category: String, description: String, newPhotoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, moq: Int, stockQty: Int) -> Unit,
+    onDeleteProduct: (productId: String) -> Unit,
     onUpdateStock: (productId: String, newStock: Int) -> Unit,
     onOpenOrders: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -139,6 +146,8 @@ fun AccountScreen(
     val context = LocalContext.current
     val user = uiState.currentUser
     var showAddProductSheet by remember { mutableStateOf(false) }
+    var productToEdit by remember { mutableStateOf<ProductEntity?>(null) }
+    var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var activationCodeInput by remember { mutableStateOf("") }
@@ -605,56 +614,58 @@ fun AccountScreen(
                             if (myProducts.isNotEmpty()) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                                 myProducts.forEach { p ->
+                                    val inStock = p.isActive && p.stockQty > 0
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(
-                                                    text = p.title,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ProductImage(
+                                                    imageData = p.imageUrl,
+                                                    contentDescription = p.title,
+                                                    modifier = Modifier
+                                                        .size(62.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
                                                 )
-                                                Text(
-                                                    text = "Stock : ${p.stockQty} • ${formatFcfa(p.unitPrice)}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    Text(
+                                                        text = p.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = formatFcfa(p.unitPrice),
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                    Surface(
+                                                        color = if (inStock) VerifiedGreenSoft else FasoRedSoft,
+                                                        shape = RoundedCornerShape(999.dp)
                                                     ) {
-                                                        Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                                                        Text("${p.viewsCount} vues", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Icon(Icons.Rounded.Chat, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(13.dp))
-                                                        Text("${p.whatsappClicks} clics WA", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                                        Text(
+                                                            text = if (inStock) "En stock : ${p.stockQty}" else "Rupture de stock",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (inStock) VerifiedGreen else FasoRed,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                        )
                                                     }
                                                 }
-                                            }
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val inStock = p.isActive && p.stockQty > 0
                                                 CompactOutlinedButton(
                                                     text = if (inStock) "En stock" else "Épuisé",
                                                     onClick = { onUpdateStock(p.id, if (inStock) 0 else 10) },
@@ -662,6 +673,78 @@ fun AccountScreen(
                                                     contentColor = if (inStock) VerifiedGreen else FasoRed,
                                                     testTag = "toggle_stock_${p.id}"
                                                 )
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                                                    Text("${p.viewsCount} vues", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Chat, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(13.dp))
+                                                    Text("${p.whatsappClicks} clics WA", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { productToEdit = p },
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("edit_product_${p.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Edit,
+                                                        contentDescription = "Modifier / Remplacer",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        "Modifier / Remplacer",
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { productToDelete = p },
+                                                    border = BorderStroke(1.dp, FasoRed),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("delete_product_${p.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Supprimer",
+                                                        tint = FasoRed,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        "Supprimer",
+                                                        color = FasoRed,
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -830,6 +913,48 @@ fun AccountScreen(
             onSubmit = { title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock ->
                 onCreateProduct(title, cat, desc, uri, whatsapp, unit, wholesale, moq, stock)
                 showAddProductSheet = false
+            }
+        )
+    }
+
+    productToEdit?.let { prod ->
+        EditProductDialog(
+            product = prod,
+            isSeller = user != null && user.role != "individual",
+            onDismiss = { productToEdit = null },
+            onSave = { title, cat, desc, newUri, whatsapp, unit, wholesale, moq, stock ->
+                onEditProduct(prod.id, title, cat, desc, newUri, whatsapp, unit, wholesale, moq, stock)
+                productToEdit = null
+            }
+        )
+    }
+
+    productToDelete?.let { prod ->
+        AlertDialog(
+            onDismissRequest = { productToDelete = null },
+            title = { Text("Supprimer ce produit ?") },
+            text = {
+                Text(
+                    "Voulez-vous vraiment supprimer définitivement ce produit ?\n\n« ${prod.title} »",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val id = prod.id
+                        productToDelete = null
+                        onDeleteProduct(id)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_product_button")
+                ) {
+                    Text("Supprimer définitivement", color = FasoRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { productToDelete = null }) {
+                    Text("Annuler")
+                }
             }
         )
     }
@@ -1297,3 +1422,302 @@ fun AddProductProdSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditProductDialog(
+    product: ProductEntity,
+    isSeller: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        category: String,
+        description: String,
+        newPhotoUri: Uri?,
+        whatsappPhone: String,
+        unitPrice: Int,
+        wholesalePrice: Int?,
+        moq: Int,
+        stockQty: Int
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(product.id) { mutableStateOf(product.title) }
+    var category by remember(product.id) { mutableStateOf(product.category.ifBlank { FasoConstants.PRODUCT_CATEGORIES.first() }) }
+    var description by remember(product.id) { mutableStateOf(product.description) }
+    var whatsappPhone by remember(product.id) { mutableStateOf(product.whatsappPhone.ifBlank { product.sellerPhone }) }
+    var unitPrice by remember(product.id) { mutableStateOf(product.unitPrice.toString()) }
+    var wholesalePrice by remember(product.id) { mutableStateOf(product.wholesalePrice?.toString().orEmpty()) }
+    var moq by remember(product.id) { mutableStateOf(product.moq.coerceAtLeast(1).toString()) }
+    var stockQtyText by remember(product.id) { mutableStateOf(product.stockQty.coerceAtLeast(0).toString()) }
+    var newSelectedUri by remember(product.id) { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by remember(product.id) { mutableStateOf<Uri?>(null) }
+
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) newSelectedUri = uri
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && pendingCameraUri != null) newSelectedUri = pendingCameraUri
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val uri = createTempCameraUri(context)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            Toast.makeText(context, "Autorisation caméra refusée", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val currentStock = (stockQtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Modifier / Remplacer le produit",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // Current or replacement photo preview
+            if (newSelectedUri != null) {
+                AsyncImage(
+                    model = newSelectedUri,
+                    contentDescription = "Nouvelle photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            } else {
+                ProductImage(
+                    imageData = product.imageUrl,
+                    contentDescription = "Photo actuelle",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Remplacer (Galerie)", color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                        if (hasCam) {
+                            val uri = createTempCameraUri(context)
+                            pendingCameraUri = uri
+                            cameraLauncher.launch(uri)
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    border = BorderStroke(1.dp, AmberAccent),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = AmberAccent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Caméra", color = AmberAccent, maxLines = 1)
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Nom du produit") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("edit_product_title_input"),
+                shape = RoundedCornerShape(12.dp)
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(FasoConstants.PRODUCT_CATEGORIES) { c ->
+                    FilterChip(
+                        selected = category == c,
+                        onClick = { category = c },
+                        label = { Text(c) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = unitPrice,
+                onValueChange = { unitPrice = it.filter(Char::isDigit) },
+                label = { Text("Prix détail (FCFA)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("edit_product_price_input"),
+                shape = RoundedCornerShape(12.dp)
+            )
+            if (isSeller) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wholesalePrice,
+                        onValueChange = { wholesalePrice = it.filter(Char::isDigit) },
+                        label = { Text("Prix gros (FCFA)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("edit_product_wholesale_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = moq,
+                        onValueChange = { moq = it.filter(Char::isDigit) },
+                        label = { Text("Qté min (MOQ)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            }
+
+            // Quick Stock Control (- / + buttons + Rupture de stock indicator)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Quantité en stock",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            color = if (currentStock > 0) VerifiedGreenSoft else FasoRedSoft,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = if (currentStock > 0) "En stock : $currentStock" else "Rupture de stock",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (currentStock > 0) VerifiedGreen else FasoRed,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { stockQtyText = (currentStock - 1).coerceAtLeast(0).toString() },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(48.dp).testTag("edit_stock_minus")
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "Diminuer le stock")
+                        }
+                        OutlinedTextField(
+                            value = stockQtyText,
+                            onValueChange = { stockQtyText = it.filter(Char::isDigit) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(textAlign = TextAlign.Center),
+                            modifier = Modifier.weight(1f).testTag("edit_product_stock_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        OutlinedButton(
+                            onClick = { stockQtyText = (currentStock + 1).toString() },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(48.dp).testTag("edit_stock_plus")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Augmenter le stock")
+                        }
+                    }
+                    TextButton(
+                        onClick = { stockQtyText = "0" },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Mettre en rupture (0)", color = FasoRed)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = whatsappPhone,
+                onValueChange = { whatsappPhone = it },
+                label = { Text("Téléphone / WhatsApp (+226...)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Description du produit") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth().testTag("edit_product_desc_input"),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            val parsedUnit = unitPrice.toIntOrNull() ?: 0
+            val canSave = title.trim().isNotEmpty() && parsedUnit > 0
+            Button(
+                onClick = {
+                    onSave(
+                        title.trim(),
+                        category,
+                        description.trim(),
+                        newSelectedUri,
+                        whatsappPhone.trim(),
+                        parsedUnit,
+                        if (isSeller) wholesalePrice.toIntOrNull()?.takeIf { it > 0 } else null,
+                        if (isSeller) (moq.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
+                        currentStock
+                    )
+                },
+                enabled = canSave,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("save_edit_product_button"),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Enregistrer les modifications", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+

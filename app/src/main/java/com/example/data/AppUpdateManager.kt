@@ -34,7 +34,7 @@ sealed interface UpdateInstallResult {
 object AppUpdateManager {
     private const val LATEST_RELEASE_URL =
         "https://api.github.com/repos/sanonbinance-oss/BABAKO/releases/latest"
-    private const val UPDATE_FILE_NAME = "babako-update.apk"
+    private const val UPDATE_FILE_NAME = "babako-main-update.apk"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -109,9 +109,9 @@ object AppUpdateManager {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "").trim()
                     val url = asset.optString("browser_download_url", "")
-                    val isMainAppApk = name.startsWith("BABAKO-v", ignoreCase = true) &&
-                        !name.contains("admin", ignoreCase = true) &&
-                        name.endsWith(".apk", ignoreCase = true)
+                    val isMainAppApk = name.startsWith("BABAKO-v") &&
+                        name.endsWith(".apk") &&
+                        !name.contains("admin", ignoreCase = true)
                     if (isMainAppApk && isTrustedGithubHttpsUrl(url)) {
                         apkUrl = url
                         apkName = name
@@ -148,6 +148,12 @@ object AppUpdateManager {
         }
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val apkFile = File(updatesDir, UPDATE_FILE_NAME)
+        // Purge any obsolete cached APK before downloading the verified main app update
+        updatesDir.listFiles()?.forEach { existing ->
+            if (existing.isFile && existing.name.endsWith(".apk", ignoreCase = true)) {
+                existing.delete()
+            }
+        }
 
         try {
             val request = Request.Builder()
