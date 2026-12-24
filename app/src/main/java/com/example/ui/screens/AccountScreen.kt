@@ -110,12 +110,15 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.FasoConstants
+import com.example.data.ReceiptInput
 import com.example.data.UserRole
 import com.example.data.daysRemainingFromIso
 import com.example.data.discountPercent
 import com.example.data.formatFcfa
 import com.example.data.formatShortDate
+import com.example.data.generateAndSharePdfReceipt
 import com.example.data.openWhatsAppChat
+import com.example.data.shareWhatsAppStatusPoster
 import com.example.data.local.ProductEntity
 import com.example.ui.FasoUiState
 import com.example.ui.components.CompactOutlinedButton
@@ -171,6 +174,7 @@ fun AccountScreen(
     var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPdfReceiptDialog by remember { mutableStateOf(false) }
     var activationCodeInput by remember { mutableStateOf("") }
 
     Box(
@@ -283,6 +287,52 @@ fun AccountScreen(
                         testTag = "account_top_open_premium_button"
                     )
                 }
+
+                // PDF Receipt Generator Button for sellers (Premium feature)
+                if (isSeller) {
+                    item {
+                        Button(
+                            onClick = {
+                                if (user.hasActivePremium || user.isSuperAdmin) {
+                                    showPdfReceiptDialog = true
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Le générateur de reçus PDF est réservé aux vendeurs Premium.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onOpenPremium()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (user.hasActivePremium || user.isSuperAdmin) EmeraldPrimary else Color(0xFF475569)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (user.hasActivePremium || user.isSuperAdmin) {
+                                    "Générer un reçu PDF (WhatsApp)"
+                                } else {
+                                    "Reçu PDF (Réservé Premium)"
+                                },
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
                 val isExpired = isSeller && !user.hasActivePremium &&
                     (user.subscriptionStatus == "expired" || (!user.effectivePremiumExpiry.isNullOrBlank() && daysLeft <= 0))
                 val isExpiringSoon = user.hasActivePremium && !user.isSuperAdmin && daysLeft in 1..3
@@ -1211,6 +1261,24 @@ fun AccountScreen(
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Annuler") } }
         )
     }
+
+    if (showPdfReceiptDialog && user != null) {
+        PdfReceiptDialog(
+            shopName = user.fullName,
+            sellerPhone = user.phone,
+            sellerCity = user.city,
+            myProducts = uiState.products.filter { it.sellerId == user.id },
+            onDismiss = { showPdfReceiptDialog = false },
+            onGenerate = { input ->
+                val ok = generateAndSharePdfReceipt(context, input)
+                if (!ok) {
+                    Toast.makeText(context, "Impossible de générer le reçu PDF.", Toast.LENGTH_SHORT).show()
+                } else {
+                    showPdfReceiptDialog = false
+                }
+            }
+        )
+    }
 }
 
 private data class SubUiState<A, B, C, D>(val bg: A, val fg: B, val title: C, val desc: D)
@@ -2034,3 +2102,132 @@ fun EditProductDialog(
     }
 }
 
+@Composable
+private fun PdfReceiptDialog(
+    shopName: String,
+    sellerPhone: String,
+    sellerCity: String,
+    myProducts: List<ProductEntity>,
+    onDismiss: () -> Unit,
+    onGenerate: (ReceiptInput) -> Unit
+) {
+    var customerName by remember { mutableStateOf("") }
+    var selectedTitle by remember { mutableStateOf(myProducts.firstOrNull()?.title.orEmpty()) }
+    var quantityText by remember { mutableStateOf("1") }
+    var amountText by remember { mutableStateOf(myProducts.firstOrNull()?.unitPrice?.toString().orEmpty()) }
+    var isPaid by remember { mutableStateOf(true) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Générer un reçu PDF",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                OutlinedTextField(
+                    value = customerName,
+                    onValueChange = { customerName = it },
+                    label = { Text("Nom du client") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = selectedTitle,
+                    onValueChange = { selectedTitle = it },
+                    label = { Text("Nom de l'article") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (myProducts.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(myProducts.take(10)) { p ->
+                            FilterChip(
+                                selected = selectedTitle == p.title,
+                                onClick = {
+                                    selectedTitle = p.title
+                                    val q = quantityText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                    amountText = (p.unitPrice * q).toString()
+                                },
+                                label = { Text(p.title.take(18), maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = quantityText,
+                        onValueChange = { quantityText = it.filter(Char::isDigit) },
+                        label = { Text("Qté") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(0.35f)
+                    )
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter(Char::isDigit) },
+                        label = { Text("Montant total (FCFA)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(0.65f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = isPaid,
+                        onClick = { isPaid = true },
+                        label = { Text("Payé") }
+                    )
+                    FilterChip(
+                        selected = !isPaid,
+                        onClick = { isPaid = false },
+                        label = { Text("Paiement à la livraison") }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Annuler") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            onGenerate(
+                                ReceiptInput(
+                                    shopName = shopName,
+                                    sellerPhone = sellerPhone,
+                                    sellerCity = sellerCity,
+                                    customerName = customerName.trim().ifBlank { "Client" },
+                                    productTitle = selectedTitle.trim().ifBlank { "Article" },
+                                    quantity = quantityText.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                    totalAmountFcfa = amountText.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                                    paymentStatus = if (isPaid) "Payé" else "Paiement à la livraison"
+                                )
+                            )
+                        },
+                        enabled = selectedTitle.isNotBlank() && (amountText.toIntOrNull() ?: 0) > 0,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    ) {
+                        Text("Créer & Partager", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
