@@ -288,27 +288,17 @@ fun RoleBadge(roleKey: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun VerifiedBadge(modifier: Modifier = Modifier, compact: Boolean = false) {
-    Surface(
-        modifier = modifier,
-        color = Color(0xFFFEF3C7),
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.65f))
-    ) {
+    Surface(modifier = modifier, color = VerifiedGreenSoft, shape = RoundedCornerShape(999.dp)) {
         Row(
             modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(
-                Icons.Rounded.Verified,
-                contentDescription = "Vendeur Vérifié / Premium",
-                tint = Color(0xFFB45309),
-                modifier = Modifier.size(12.dp)
-            )
+            Icon(Icons.Rounded.Verified, contentDescription = "Vendeur Vérifié", tint = VerifiedGreen, modifier = Modifier.size(12.dp))
             Text(
-                text = if (compact) "Premium" else "Vérifié / Premium",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = Color(0xFF92400E),
+                text = if (compact) "Vérifié" else "Vendeur Vérifié",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = VerifiedGreen,
                 maxLines = 1
             )
         }

@@ -465,17 +465,7 @@ class FasoGrosViewModel(application: Application) : AndroidViewModel(application
         _showPremiumScreen.value = visible
         if (visible) {
             clearSubRequestFeedback()
-            refreshCurrentUser()
             refreshMySubscriptionRequests()
-        }
-    }
-
-    fun refreshCurrentUser() {
-        viewModelScope.launch {
-            if (uiState.value.currentUser != null) {
-                repository.refreshCurrentUser()
-                refreshMySubscriptionRequests()
-            }
         }
     }
 

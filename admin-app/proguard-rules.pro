@@ -1,0 +1,3 @@
+-keepclassmembers class com.babako.admin.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn retrofit2.**

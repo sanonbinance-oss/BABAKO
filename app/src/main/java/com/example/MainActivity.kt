@@ -60,7 +60,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,9 +79,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.openExternalUrl
@@ -179,27 +175,14 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, vm) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                vm.refreshCurrentUser()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
     val openPublishAction: () -> Unit = {
         val current = user
         val myActiveCount = if (current != null) uiState.products.count { it.sellerId == current.id && it.isActive } else 0
-        if (current != null && !current.hasActivePremium && myActiveCount >= 5) {
-            vm.setPremiumVisible(true)
+        if (current != null && !current.isSuperAdmin && (isExpiredSeller || !isSeller) && myActiveCount >= 3) {
+            currentTab = AppTab.ACCOUNT
             lastSnackIsError = true
             scope.launch {
-                snackbarHostState.showSnackbar("Limite atteinte (5/5 produits actifs). Passez Premium pour publier en illimité !")
+                snackbarHostState.showSnackbar("Plan de Base Gratuit limité à 3 produits actifs. Activez un code Premium !")
             }
         } else {
             vm.setPublishVisible(true)
@@ -342,7 +325,6 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onOpenOrders = { vm.setOrdersVisible(true) },
                                 onOpenFavorites = { vm.setFavoritesVisible(true) },
                                 onOpenPremium = { vm.setPremiumVisible(true) },
-                                onRefreshProfile = vm::refreshCurrentUser,
                                 onToggleDarkMode = vm::toggleDarkMode
                             )
                         }

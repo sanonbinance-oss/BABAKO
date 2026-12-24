@@ -932,11 +932,10 @@ fun BentoProductCard(
                         }
                     }
                 }
-                if (product.sellerVerified || product.sellerIsPremium) {
+                if (product.sellerVerified) {
                     Surface(
-                        color = Color(0xFFFEF3C7).copy(alpha = 0.96f),
+                        color = VerifiedGreenSoft.copy(alpha = 0.96f),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.7f)),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(8.dp)
@@ -946,11 +945,11 @@ fun BentoProductCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Rounded.Verified, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(11.dp))
+                            Icon(Icons.Rounded.Verified, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(11.dp))
                             Text(
-                                text = "Premium",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 9.sp),
-                                color = Color(0xFF92400E),
+                                text = "Vendeur Vérifié",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                                color = VerifiedGreen,
                                 maxLines = 1
                             )
                         }

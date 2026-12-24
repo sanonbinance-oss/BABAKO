@@ -350,19 +350,6 @@ class FasoGrosRepository(
         }
     }
 
-    suspend fun refreshCurrentUser(): AppResult<UserEntity> = withContext(Dispatchers.IO) {
-        if (cachedToken.isNullOrBlank()) {
-            return@withContext AppResult.Error("Non connecté.")
-        }
-        try {
-            val fresh = api.getMe().toEntity()
-            dao.saveUser(fresh)
-            AppResult.Success(fresh)
-        } catch (e: Exception) {
-            AppResult.Error(parseError(e))
-        }
-    }
-
     suspend fun uploadCompressedImage(uri: Uri): AppResult<String> = withContext(Dispatchers.IO) {
         val jpegBytes = compressImageToJpegBytes(context, uri, maxSide = 800, quality = 75)
             ?: return@withContext AppResult.Error("Impossible de lire ou de compresser la photo sélectionnée. Veuillez choisir une autre image.")
@@ -840,28 +827,23 @@ class FasoGrosRepository(
         else -> e.localizedMessage ?: "Une erreur inattendue est survenue."
     }
 
-    private fun UserDto.toEntity(): UserEntity {
-        val expiry = premiumUntil?.takeIf { it.isNotBlank() } ?: subscriptionExpiresAt
-        return UserEntity(
-            id = id,
-            fullName = fullName,
-            phone = phone,
-            city = city,
-            role = role,
-            isVerified = isVerified || isPremium,
-            isPremium = isPremium || isSuperAdmin,
-            premiumUntil = expiry,
-            isSuperAdmin = isSuperAdmin,
-            subscriptionTier = if (isPremium || isSuperAdmin) "pro" else subscriptionTier,
-            subscriptionStatus = subscriptionStatus,
-            subscriptionPlan = subscriptionPlan,
-            subscriptionExpiresAt = expiry,
-            daysRemaining = if (daysRemaining > 0) daysRemaining else daysRemainingFromIso(expiry),
-            expiringSoon = expiringSoon,
-            rfqCredits = rfqCredits,
-            walletBalance = walletBalance
-        )
-    }
+    private fun UserDto.toEntity() = UserEntity(
+        id = id,
+        fullName = fullName,
+        phone = phone,
+        city = city,
+        role = role,
+        isVerified = isVerified,
+        isSuperAdmin = isSuperAdmin,
+        subscriptionTier = subscriptionTier,
+        subscriptionStatus = subscriptionStatus,
+        subscriptionPlan = subscriptionPlan,
+        subscriptionExpiresAt = subscriptionExpiresAt,
+        daysRemaining = if (daysRemaining > 0) daysRemaining else daysRemainingFromIso(subscriptionExpiresAt),
+        expiringSoon = expiringSoon,
+        rfqCredits = rfqCredits,
+        walletBalance = walletBalance
+    )
 
     private fun ProductDto.toEntity() = ProductEntity(
         id = id,
@@ -871,8 +853,7 @@ class FasoGrosRepository(
         whatsappPhone = whatsappPhone.ifBlank { sellerPhone },
         sellerCity = sellerCity,
         sellerRole = sellerRole,
-        sellerVerified = sellerVerified || sellerIsPremium,
-        sellerIsPremium = sellerIsPremium || sellerVerified,
+        sellerVerified = sellerVerified,
         title = title,
         category = category,
         description = description,
