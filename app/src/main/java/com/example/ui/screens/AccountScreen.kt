@@ -269,7 +269,8 @@ fun AccountScreen(
             } else {
                 val role = UserRole.fromKey(user.role)
                 val isSeller = role == UserRole.MERCHANT || role == UserRole.WHOLESALER
-                val daysLeft = if (user.daysRemaining > 0) user.daysRemaining else daysRemainingFromIso(user.effectivePremiumExpiry)
+                val liveDays = user.effectivePremiumExpiry?.let { daysRemainingFromIso(it) }
+                val daysLeft = liveDays ?: user.daysRemaining
                 val pendingSubCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
 
                 // Prominent Golden Premium CTA (always visible at top of Profil / Ma Boutique for every connected user)

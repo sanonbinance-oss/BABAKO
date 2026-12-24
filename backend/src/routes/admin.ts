@@ -263,7 +263,7 @@ adminRouter.get('/users', async (req: AuthRequest, res: Response) => {
               u.ban_reason,
               COALESCE(u.last_active_at, u.created_at) AS last_active_at,
               u.subscription_tier, u.subscription_status, u.subscription_plan,
-              u.subscription_expires_at, u.rfq_credits, u.wallet_balance, u.created_at,
+              u.subscription_expires_at, u.premium_until, u.rfq_credits, u.wallet_balance, u.created_at,
               COUNT(DISTINCT p.id)::int AS products_count,
               COALESCE(SUM(p.views_count), 0)::int AS total_views,
               COALESCE(SUM(p.whatsapp_clicks), 0)::int AS total_whatsapp_clicks,
@@ -282,14 +282,14 @@ adminRouter.get('/users', async (req: AuthRequest, res: Response) => {
     const now = Date.now();
     const thirtyDaysMs = 30 * 86_400_000;
     let rows = result.rows.map((u) => {
-      const expiresAt = u.subscription_expires_at ? new Date(String(u.subscription_expires_at)) : null;
+      const expiresAt = u.premium_until || u.subscription_expires_at ? new Date(String(u.premium_until || u.subscription_expires_at)) : null;
       const validExpiry = expiresAt !== null && !Number.isNaN(expiresAt.getTime());
       const msLeft = validExpiry ? expiresAt!.getTime() - now : 0;
       const daysRemaining = validExpiry && msLeft > 0 ? Math.ceil(msLeft / 86_400_000) : 0;
       const isSeller = u.role === 'merchant' || u.role === 'wholesaler';
-      const expiredByDate = isSeller && validExpiry && msLeft <= 0;
-      const effectiveStatus = expiredByDate ? 'expired' : (u.subscription_status || 'trial');
-      const isPremiumActive = u.role === 'super_admin' || (effectiveStatus === 'active' && !expiredByDate);
+      const expiredByDate = u.role !== 'super_admin' && validExpiry && msLeft <= 0;
+      const effectiveStatus = expiredByDate ? 'expired' : (u.subscription_status || (isSeller ? 'trial' : 'free'));
+      const isPremiumActive = u.role === 'super_admin' || ((Boolean(u.is_premium) || (isSeller && effectiveStatus === 'active')) && validExpiry && msLeft > 0);
       const isVerifiedActive = u.role === 'super_admin' || (isPremiumActive && Boolean(u.is_verified));
       const lastActiveMs = u.last_active_at ? new Date(String(u.last_active_at)).getTime() : 0;
       const inactiveDays = lastActiveMs > 0 ? Math.max(0, Math.floor((now - lastActiveMs) / 86_400_000)) : 0;

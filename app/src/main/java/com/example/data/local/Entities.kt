@@ -29,10 +29,11 @@ data class UserEntity(
     val hasActivePremium: Boolean
         get() {
             if (isSuperAdmin) return true
-            val flagged = isPremium || subscriptionStatus == "active"
+            val isSeller = role == "merchant" || role == "wholesaler"
+            val flagged = isPremium || (isSeller && subscriptionStatus == "active")
             if (!flagged) return false
-            val exp = effectivePremiumExpiry ?: return true
-            return daysRemaining > 0 || com.example.data.daysRemainingFromIso(exp) > 0
+            val exp = effectivePremiumExpiry ?: return false
+            return com.example.data.daysRemainingFromIso(exp) > 0
         }
 }
 

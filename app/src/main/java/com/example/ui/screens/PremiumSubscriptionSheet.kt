@@ -644,9 +644,10 @@ fun PremiumGoldCtaBanner(
     testTag: String = "open_premium_gold_button"
 ) {
     val isPremiumActive = user?.hasActivePremium == true
+    val liveDays = user?.effectivePremiumExpiry?.let { com.example.data.daysRemainingFromIso(it) } ?: (user?.daysRemaining ?: 0)
     val subtitle = when {
         pendingRequestsCount > 0 -> "Demande en attente de validation • Voir le statut"
-        isPremiumActive -> "Premium ${user?.subscriptionPlan.orEmpty()} actif (${user?.daysRemaining ?: 0} j) • Prolonger"
+        isPremiumActive -> "Premium ${user?.subscriptionPlan.orEmpty()} actif ($liveDays j) • Prolonger"
         else -> "1 Mois à 1 An (dès 1 500 FCFA) • Orange Money / Wave"
     }
 

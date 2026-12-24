@@ -190,13 +190,21 @@ function publicUser(row: Record<string, unknown>) {
   const msRemaining = hasValidExpiry ? expiresAt!.getTime() - Date.now() : 0;
   const daysRemaining = hasValidExpiry && msRemaining > 0 ? Math.ceil(msRemaining / 86_400_000) : 0;
   const expiredByDate = role !== 'super_admin' && hasValidExpiry && msRemaining <= 0;
-  const rawStatus = String(row.subscription_status || 'trial');
-  const effectiveStatus = expiredByDate ? 'expired' : (Boolean(row.is_premium) && !expiredByDate ? 'active' : rawStatus);
+  const rawStatus = String(row.subscription_status || (isSeller ? 'trial' : 'free'));
+  const isFlaggedPremium =
+    Boolean(row.is_premium) || (isSeller && rawStatus === 'active');
   const isPremiumActive =
     role === 'super_admin' ||
-    ((Boolean(row.is_premium) || rawStatus === 'active') && (!hasValidExpiry || msRemaining > 0));
+    (isFlaggedPremium && hasValidExpiry && msRemaining > 0);
+  const effectiveStatus = expiredByDate
+    ? 'expired'
+    : isPremiumActive
+      ? 'active'
+      : isSeller
+        ? (rawStatus === 'active' ? 'expired' : rawStatus)
+        : 'free';
   const isVerifiedActive =
-    role === 'super_admin' || isPremiumActive || (!isSeller && Boolean(row.is_verified));
+    role === 'super_admin' || isPremiumActive;
   const expiringSoon =
     !expiredByDate &&
     isPremiumActive &&
@@ -219,9 +227,9 @@ function publicUser(row: Record<string, unknown>) {
     is_super_admin: role === 'super_admin' || isFounderPhone(phone),
     subscription_tier: isPremiumActive ? 'pro' : 'free',
     subscription_status: effectiveStatus,
-    subscription_plan: expiredByDate ? 'free' : String(row.subscription_plan || (isPremiumActive ? 'Premium' : 'trial')),
+    subscription_plan: expiredByDate ? 'free' : String(row.subscription_plan || (isPremiumActive ? 'Premium' : (isSeller ? 'trial' : 'free'))),
     subscription_expires_at: effectiveExpiryRaw,
-    days_remaining: daysRemaining,
+    days_remaining: isPremiumActive ? daysRemaining : (isSeller && rawStatus === 'trial' ? daysRemaining : 0),
     expiring_soon: expiringSoon,
     rfq_credits: Number(row.rfq_credits || 0),
     wallet_balance: Number(row.wallet_balance || 0),
@@ -234,15 +242,17 @@ async function expireOverduePremiumSubscriptions(): Promise<void> {
     await pool.query(
       `UPDATE users
        SET is_premium = FALSE,
-           is_verified = CASE WHEN role = 'super_admin' THEN TRUE ELSE FALSE END,
+           is_verified = FALSE,
            subscription_tier = 'free',
            subscription_status = 'expired',
            subscription_plan = 'free',
            updated_at = CURRENT_TIMESTAMP
        WHERE role <> 'super_admin'
-         AND (COALESCE(is_premium, FALSE) = TRUE OR subscription_status = 'active')
-         AND COALESCE(premium_until, subscription_expires_at) IS NOT NULL
-         AND COALESCE(premium_until, subscription_expires_at) <= CURRENT_TIMESTAMP`
+         AND (COALESCE(is_premium, FALSE) = TRUE OR (role IN ('merchant', 'wholesaler') AND subscription_status = 'active'))
+         AND (
+           COALESCE(premium_until, subscription_expires_at) IS NULL
+           OR COALESCE(premium_until, subscription_expires_at) <= CURRENT_TIMESTAMP
+         )`
     );
   } catch (err) {
     console.warn('expireOverduePremiumSubscriptions warning:', err);
@@ -283,6 +293,7 @@ async function ensureSchemaMigrations(): Promise<void> {
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMP WITH TIME ZONE`,
     `UPDATE users SET premium_until = subscription_expires_at WHERE premium_until IS NULL AND subscription_expires_at IS NOT NULL`,
     `UPDATE users SET subscription_expires_at = premium_until WHERE subscription_expires_at IS NULL AND premium_until IS NOT NULL`,
+    `UPDATE users SET subscription_status = 'free', is_premium = FALSE, is_verified = FALSE WHERE role = 'individual' AND COALESCE(is_premium, FALSE) = FALSE AND COALESCE(premium_until, subscription_expires_at) IS NULL AND subscription_status = 'active'`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS rfq_credits INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_balance INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`,
@@ -478,7 +489,7 @@ app.post('/api/auth/register', async (req, res: Response) => {
   const assignedRole: UserRole = isFounderPhone(cleanPhone) ? 'super_admin' : rawRole;
   const initialCredits = assignedRole === 'wholesaler' ? 2 : 0;
   const isSeller = assignedRole === 'merchant' || assignedRole === 'wholesaler';
-  const initialStatus = isSeller ? 'trial' : 'active';
+  const initialStatus = isSeller ? 'trial' : 'free';
   const initialPlan = isSeller ? 'trial' : 'free';
   const last8 = phoneDigits.slice(-8);
 
@@ -721,8 +732,8 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
                 ELSE u.subscription_status
               END AS seller_subscription_status,
               COALESCE(u.premium_until, u.subscription_expires_at) AS seller_subscription_expires_at,
-              (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR u.subscription_status = 'active') AND (COALESCE(u.premium_until, u.subscription_expires_at) IS NULL OR COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP))) AS seller_is_premium,
-              (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR u.subscription_status = 'active') AND (COALESCE(u.premium_until, u.subscription_expires_at) IS NULL OR COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP))) AS seller_verified,
+              (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR (u.role IN ('merchant', 'wholesaler') AND u.subscription_status = 'active')) AND COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP)) AS seller_is_premium,
+              (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR (u.role IN ('merchant', 'wholesaler') AND u.subscription_status = 'active')) AND COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP)) AS seller_verified,
               COALESCE(NULLIF(p.whatsapp_phone, ''), u.phone) AS whatsapp_phone,
               COALESCE(vr.avg_rating, 0)::float AS seller_avg_rating,
               COALESCE(vr.review_count, 0)::int AS seller_review_count
@@ -735,7 +746,7 @@ app.get('/api/products', optionalAuth, async (req: AuthRequest, res: Response) =
        ) vr ON vr.vendor_id = p.seller_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY (p.is_boosted AND (p.boost_expires_at IS NULL OR p.boost_expires_at > CURRENT_TIMESTAMP)) DESC,
-                (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR u.subscription_status = 'active') AND (COALESCE(u.premium_until, u.subscription_expires_at) IS NULL OR COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP))) DESC,
+                (u.role = 'super_admin' OR ((COALESCE(u.is_premium, FALSE) = TRUE OR (u.role IN ('merchant', 'wholesaler') AND u.subscription_status = 'active')) AND COALESCE(u.premium_until, u.subscription_expires_at) > CURRENT_TIMESTAMP)) DESC,
                 p.created_at DESC`,
       params
     );
@@ -821,11 +832,12 @@ app.post('/api/products', requireAuth, async (req: AuthRequest, res: Response) =
     }
     await pool.query(`UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = $1`, [req.user!.userId]).catch(() => undefined);
     const effectiveExpiry = user.premium_until || user.subscription_expires_at || null;
-    const isExpiredByDate =
-      effectiveExpiry !== null && new Date(effectiveExpiry).getTime() <= Date.now();
+    const hasFutureExpiry =
+      effectiveExpiry !== null && new Date(effectiveExpiry).getTime() > Date.now();
+    const isSellerRole = user.role === 'merchant' || user.role === 'wholesaler';
     const hasUnlimitedQuota =
       user.role === 'super_admin' ||
-      (!isExpiredByDate && (Boolean(user.is_premium) || user.subscription_status === 'active'));
+      (hasFutureExpiry && (Boolean(user.is_premium) || (isSellerRole && user.subscription_status === 'active')));
 
     if (!hasUnlimitedQuota) {
       const limit = 5;
@@ -2038,5 +2050,5 @@ app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: 
 
 app.listen(PORT, () => {
   console.log(`BABAKO API active sur le port ${PORT}`);
-  void ensureSchemaMigrations();
+  void ensureSchemaMigrations().then(() => expireOverduePremiumSubscriptions());
 });
