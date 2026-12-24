@@ -107,10 +107,6 @@ jobs:
           fi
 
           # Localiser et restaurer debug.keystore pour la tâche Gradle assembleDebug
-          # Ordre de priorité :
-          # 1) Secrets GitHub (KEYSTORE_BASE64 + mots de passe/alias) -> re-signature apksigner
-          # 2) debug.keystore.base64 à la racine du dépôt (ou sous-dossier android/)
-          # 3) signing/keystore_config.txt (copie texte brute non filtrée de debug.keystore.base64)
           B64_PATH=""
           B64_SOURCE=""
           if [ -f "$PROJECT_DIR/debug.keystore.base64" ] && [ -s "$PROJECT_DIR/debug.keystore.base64" ]; then
@@ -148,7 +144,6 @@ jobs:
           elif [ -s "$PROJECT_DIR/debug.keystore" ]; then
             echo "debug.keystore existant réutilisé."
           elif [ "$USE_CUSTOM" = "true" ]; then
-            # Clé temporaire uniquement pour laisser Gradle compiler : apksigner appliquera la clé permanente juste après
             keytool -genkeypair -noprompt \
               -keystore "$PROJECT_DIR/debug.keystore" \
               -storepass android \
@@ -246,8 +241,11 @@ jobs:
             echo "::warning title=Vérification apksigner ignorée::apksigner introuvable dans $SDK_DIR/build-tools."
           fi
 
-          sha256sum "$APP_APK"
-          ls -lh "$APP_APK"
+          # Copie fixe pour le lien de téléchargement toujours à jour
+          cp "$APP_APK" "BABAKO-latest.apk"
+
+          sha256sum "$APP_APK" "BABAKO-latest.apk"
+          ls -lh "$APP_APK" "BABAKO-latest.apk"
 
       - name: Upload BABAKO User Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -261,6 +259,8 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: BABAKO ${{ steps.version.outputs.tag }}
-          files: ${{ steps.version.outputs.apk }}
+          files: |
+            ${{ steps.version.outputs.apk }}
+            BABAKO-latest.apk
           generate_release_notes: true
-          make_latest: "false"
+          make_latest: "true"
