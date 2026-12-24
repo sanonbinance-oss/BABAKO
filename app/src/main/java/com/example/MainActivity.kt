@@ -325,7 +325,8 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onOpenOrders = { vm.setOrdersVisible(true) },
                                 onOpenFavorites = { vm.setFavoritesVisible(true) },
                                 onOpenPremium = { vm.setPremiumVisible(true) },
-                                onToggleDarkMode = vm::toggleDarkMode
+                                onToggleDarkMode = vm::toggleDarkMode,
+                                onRefreshProfile = { vm.syncFromServer(silent = false) }
                             )
                         }
                     }
