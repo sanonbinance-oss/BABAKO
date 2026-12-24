@@ -121,6 +121,8 @@ fun compressImageToDataUri(context: Context, uri: Uri, maxSide: Int = 800, quali
 
 /**
  * Generates a crisp 1080x1350 branded JPEG poster for WhatsApp Status and shares it via FileProvider.
+ * Includes promo badge (-XX%), strikethrough original price, wholesale price, cash on delivery badge,
+ * vendor rating, and BABAKO branding.
  */
 fun shareWhatsAppStatusPoster(
     context: Context,
@@ -153,10 +155,10 @@ fun shareWhatsAppStatusPoster(
         }
         canvas.drawText("Marketplace Burkina Faso", 56f, 126f, subBrandPaint)
 
-        // Verified or City pill on header right
+        // Verified / Premium or City pill on header right
         val pillLabel = if (product.sellerVerified) "Vendeur Vérifié" else product.sellerCity.ifBlank { "Burkina Faso" }
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (product.sellerVerified) Color.parseColor("#16A34A") else Color.parseColor("#D97706")
+            color = if (product.sellerVerified) Color.parseColor("#D97706") else Color.parseColor("#16A34A")
         }
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -203,10 +205,32 @@ fun shareWhatsAppStatusPoster(
             canvas.drawText(product.category.ifBlank { "Produit BABAKO" }, width / 2f, imgRect.centerY() + 14f, placeholderPaint)
         }
 
+        // Promo Flash Badge (-XX%) overlaid top-right of product image
+        val originalPrice = product.originalPrice
+        val hasPromo = originalPrice != null && originalPrice > product.unitPrice && product.unitPrice > 0
+        val discountPct = if (hasPromo) {
+            (((originalPrice!! - product.unitPrice) * 100.0) / originalPrice).toInt().coerceIn(1, 99)
+        } else {
+            0
+        }
+        if (hasPromo && discountPct > 0) {
+            val promoLabel = "-$discountPct%"
+            val promoBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DC2626") }
+            val promoTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 40f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val promoW = promoTextPaint.measureText(promoLabel) + 48f
+            val promoRect = RectF(imgRect.right - 24f - promoW, imgRect.top + 24f, imgRect.right - 24f, imgRect.top + 96f)
+            canvas.drawRoundRect(promoRect, 22f, 22f, promoBg)
+            canvas.drawText(promoLabel, promoRect.left + 24f, promoRect.top + 50f, promoTextPaint)
+        }
+
         // Title
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 46f
+            textSize = 44f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val titleLayout = StaticLayout.Builder.obtain(
@@ -220,39 +244,66 @@ fun shareWhatsAppStatusPoster(
             .setMaxLines(2)
             .build()
         canvas.save()
-        canvas.translate(56f, 856f)
+        canvas.translate(56f, 852f)
         titleLayout.draw(canvas)
         canvas.restore()
 
-        // Retail Price
-        val priceY = 856f + titleLayout.height + 68f
+        // Retail Price + Strikethrough Original Price
+        val priceY = 852f + titleLayout.height + 64f
+        val retailPriceStr = formatFcfa(product.unitPrice)
         val retailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F766E")
-            textSize = 58f
+            textSize = 56f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(formatFcfa(product.unitPrice), 56f, priceY, retailPaint)
+        canvas.drawText(retailPriceStr, 56f, priceY, retailPaint)
+
+        if (hasPromo && originalPrice != null) {
+            val strikeX = 56f + retailPaint.measureText(retailPriceStr) + 28f
+            val strikePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 36f
+                isStrikeThruText = true
+            }
+            canvas.drawText(formatFcfa(originalPrice), strikeX, priceY - 6f, strikePaint)
+        }
 
         // Wholesale Price Badge (if present)
-        var nextY = priceY + 34f
+        var nextY = priceY + 28f
         if (product.wholesalePrice != null && product.wholesalePrice > 0) {
             val wsText = "Prix Gros : ${formatFcfa(product.wholesalePrice)} dès ${product.moq} u."
             val wsTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#92400E")
-                textSize = 32f
+                textSize = 30f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            val wsRect = RectF(56f, nextY, width - 56f, nextY + 68f)
+            val wsRect = RectF(56f, nextY, width - 56f, nextY + 62f)
             val wsBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FEF3C7") }
-            canvas.drawRoundRect(wsRect, 18f, 18f, wsBg)
-            canvas.drawText(wsText, 84f, nextY + 46f, wsTextPaint)
-            nextY += 96f
+            canvas.drawRoundRect(wsRect, 16f, 16f, wsBg)
+            canvas.drawText(wsText, 82f, nextY + 42f, wsTextPaint)
+            nextY += 82f
+        }
+
+        // Cash on delivery badge (if enabled)
+        if (product.cashOnDelivery) {
+            val codText = "Paiement à la livraison accepté"
+            val codTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#166534")
+                textSize = 26f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val codW = codTextPaint.measureText(codText) + 44f
+            val codRect = RectF(56f, nextY, 56f + codW, nextY + 50f)
+            val codBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DCFCE7") }
+            canvas.drawRoundRect(codRect, 14f, 14f, codBg)
+            canvas.drawText(codText, 78f, nextY + 34f, codTextPaint)
+            nextY += 68f
         }
 
         // Vendor Info & Star Rating
         val infoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#334155")
-            textSize = 30f
+            textSize = 29f
         }
         val ratingPart = if (product.sellerReviewCount > 0) {
             "  •  ★ ${String.format(Locale.US, "%.1f", product.sellerAvgRating)} (${product.sellerReviewCount} avis)"
@@ -262,11 +313,11 @@ fun shareWhatsAppStatusPoster(
         canvas.drawText(
             "${product.sellerName.ifBlank { "Boutique BABAKO" }}$ratingPart",
             56f,
-            nextY + 26f,
+            nextY + 28f,
             infoPaint
         )
         canvas.drawText(
-            "${product.sellerCity.ifBlank { "Burkina Faso" }}  •  Tél : ${product.whatsappPhone.ifBlank { product.sellerPhone }}",
+            "${product.sellerCity.ifBlank { "Burkina Faso" }}  •  WhatsApp : ${product.whatsappPhone.ifBlank { product.sellerPhone }}",
             56f,
             nextY + 68f,
             infoPaint
@@ -274,14 +325,14 @@ fun shareWhatsAppStatusPoster(
 
         // Bottom CTA Footer
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B3B35") }
-        canvas.drawRect(0f, height - 118f, width.toFloat(), height.toFloat(), footerPaint)
+        canvas.drawRect(0f, height - 110f, width.toFloat(), height.toFloat(), footerPaint)
         val ctaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 38f
+            textSize = 36f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText("Commandez sur BABAKO", width / 2f, height - 46f, ctaPaint)
+        canvas.drawText("Commandez sur BABAKO", width / 2f, height - 42f, ctaPaint)
 
         // Save to FileProvider cache dir
         val dir = File(context.cacheDir, "shared_posters").apply { mkdirs() }
@@ -294,14 +345,21 @@ fun shareWhatsAppStatusPoster(
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val caption = buildString {
             append("${product.title}\n")
-            append("Prix détail : ${formatFcfa(product.unitPrice)}\n")
+            if (hasPromo && discountPct > 0) {
+                append("PROMO -$discountPct% : ${formatFcfa(product.unitPrice)} (au lieu de ${formatFcfa(originalPrice!!)})\n")
+            } else {
+                append("Prix détail : ${formatFcfa(product.unitPrice)}\n")
+            }
             if (product.wholesalePrice != null && product.wholesalePrice > 0) {
                 append("Prix gros : ${formatFcfa(product.wholesalePrice)} dès ${product.moq} u.\n")
+            }
+            if (product.cashOnDelivery) {
+                append("Paiement à la livraison accepté\n")
             }
             if (product.sellerReviewCount > 0) {
                 append("Note vendeur : ★ ${String.format(Locale.US, "%.1f", product.sellerAvgRating)} (${product.sellerReviewCount} avis)\n")
             }
-            append("Contact : ${product.whatsappPhone.ifBlank { product.sellerPhone }}\n")
+            append("WhatsApp : ${product.whatsappPhone.ifBlank { product.sellerPhone }}\n")
             append("Commandez sur BABAKO !")
         }
 
@@ -311,7 +369,7 @@ fun shareWhatsAppStatusPoster(
             putExtra(Intent.EXTRA_TEXT, caption)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Partager l'affiche sur WhatsApp"))
+        context.startActivity(Intent.createChooser(shareIntent, "Partager l'affiche sur Statut WhatsApp"))
         true
     } catch (_: Exception) {
         false
