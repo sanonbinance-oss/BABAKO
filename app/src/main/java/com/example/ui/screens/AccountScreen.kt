@@ -145,9 +145,6 @@ fun AccountScreen(
     onClearAuthError: () -> Unit,
     onRedeemCode: (code: String) -> Unit,
     onClearRedeemFeedback: () -> Unit,
-    onSubmitSubscriptionRequest: (planCode: String, paymentMethod: String, paymentReference: String) -> Unit,
-    onRefreshSubscriptionRequests: () -> Unit,
-    onClearSubRequestFeedback: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onCreateProduct: (title: String, category: String, description: String, photoUri: Uri?, whatsappPhone: String, unitPrice: Int, wholesalePrice: Int?, originalPrice: Int?, cashOnDelivery: Boolean, moq: Int, stockQty: Int) -> Unit,
@@ -275,13 +272,11 @@ fun AccountScreen(
                 val isSeller = role == UserRole.MERCHANT || role == UserRole.WHOLESALER
                 val liveDays = user.effectivePremiumExpiry?.let { daysRemainingFromIso(it) }
                 val daysLeft = liveDays ?: user.daysRemaining
-                val pendingSubCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
 
                 // Prominent Golden Premium CTA (always visible at top of Profil / Ma Boutique for every connected user)
                 item {
                     PremiumGoldCtaBanner(
                         user = user,
-                        pendingRequestsCount = pendingSubCount,
                         onClick = onOpenPremium,
                         modifier = Modifier.padding(horizontal = 16.dp),
                         testTag = "account_top_open_premium_button"
@@ -560,9 +555,8 @@ fun AccountScreen(
                                 ) {
                                     Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    val pendingCount = uiState.mySubscriptionRequests.count { it.status == "pending" }
                                     Text(
-                                        text = if (pendingCount > 0) "Premium / Abonnement (En attente)" else "Premium / Abonnement",
+                                        text = "Premium / Abonnement",
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                                     )

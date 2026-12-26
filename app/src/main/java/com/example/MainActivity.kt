@@ -313,9 +313,6 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                                 onClearAuthError = vm::clearAuthError,
                                 onRedeemCode = vm::redeemActivationCode,
                                 onClearRedeemFeedback = vm::clearRedeemFeedback,
-                                onSubmitSubscriptionRequest = vm::submitSubscriptionRequest,
-                                onRefreshSubscriptionRequests = vm::refreshMySubscriptionRequests,
-                                onClearSubRequestFeedback = vm::clearSubRequestFeedback,
                                 onLogout = vm::logout,
                                 onDeleteAccount = vm::deleteAccountPermanently,
                                 onCreateProduct = vm::createProductWithOptionalPhoto,
@@ -456,13 +453,7 @@ fun FasoGrosApp(vm: FasoGrosViewModel = viewModel()) {
                 ) {
                     PremiumSubscriptionScreen(
                         user = user,
-                        requests = uiState.mySubscriptionRequests,
-                        isSubmitting = uiState.isSubmittingSubRequest,
-                        successMessage = uiState.subRequestMessage,
-                        errorMessage = uiState.subRequestError,
-                        onSubmitRequest = vm::submitSubscriptionRequest,
-                        onRefreshRequests = vm::refreshMySubscriptionRequests,
-                        onClearFeedback = vm::clearSubRequestFeedback,
+                        onRefreshProfile = { vm.syncFromServer(silent = false) },
                         onDismiss = { vm.setPremiumVisible(false) }
                     )
                 }
