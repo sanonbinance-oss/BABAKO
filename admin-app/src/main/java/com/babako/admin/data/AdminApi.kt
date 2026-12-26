@@ -228,6 +228,21 @@ data class ModerateProductRequestDto(
     @param:Json(name = "is_active") val isActive: Boolean,
 )
 
+data class SasPayTransactionDto(
+    @param:Json(name = "reference") val reference: String,
+    @param:Json(name = "user_name") val userName: String? = null,
+    @param:Json(name = "user_phone") val userPhone: String? = null,
+    @param:Json(name = "plan_name") val planName: String? = null,
+    @param:Json(name = "amount_fcfa") val amountFcfa: Int = 0,
+    @param:Json(name = "status") val status: String = "pending",
+    @param:Json(name = "created_at") val createdAt: String? = null,
+    @param:Json(name = "paid_at") val paidAt: String? = null,
+)
+
+data class SasPayTransactionsResponseDto(
+    @param:Json(name = "transactions") val transactions: List<SasPayTransactionDto> = emptyList(),
+)
+
 data class AdminSubscriptionRequestDto(
     @param:Json(name = "id") val id: String = "",
     @param:Json(name = "user_id") val userId: String = "",
@@ -314,6 +329,9 @@ interface AdminApi {
 
     @DELETE("admin/announcements/{id}")
     suspend fun deleteAnnouncement(@Path("id") id: String): MessageResponseDto
+
+    @GET("admin/transactions/saspay")
+    suspend fun getSasPayTransactions(): SasPayTransactionsResponseDto
 
     @GET("admin/subscriptions/requests")
     suspend fun getSubscriptionRequests(): AdminSubscriptionRequestsResponseDto

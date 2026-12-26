@@ -223,6 +223,10 @@ class AdminRepository(private val context: Context) {
         api.deleteAnnouncement(id).message
     }
 
+    suspend fun fetchSasPayTransactions(): Result<List<SasPayTransactionDto>> = safeCall {
+        api.getSasPayTransactions().transactions
+    }
+
     suspend fun fetchSubscriptionRequests(): Result<AdminSubscriptionRequestsResponseDto> = safeCall {
         api.getSubscriptionRequests()
     }

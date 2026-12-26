@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../db';
 import { AuthRequest, isSuperAdmin, normalizePhone, requireAuth, signToken } from '../middleware';
+import { OFFICIAL_PREMIUM_PLANS } from '../plans';
 
 export const adminRouter = Router();
 
@@ -1302,5 +1303,31 @@ adminRouter.get('/logs', async (_req: AuthRequest, res: Response) => {
   } catch (err) {
     console.error('GET /api/admin/logs error:', err);
     res.status(500).json({ error: 'Erreur chargement du journal d’audit.' });
+  }
+});
+
+// ====================================================================
+// PAIEMENTS SASPAY (lecture seule)
+// ====================================================================
+adminRouter.get('/transactions/saspay', async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await pool.query(
+      `SELECT p.reference, p.plan_code, p.amount_fcfa, p.status, p.created_at, p.paid_at,
+              u.full_name AS user_name, u.phone AS user_phone
+       FROM payment_intents p
+       LEFT JOIN users u ON u.id = p.user_id
+       WHERE p.provider = 'saspay'
+       ORDER BY p.created_at DESC
+       LIMIT 500`
+    );
+    res.json({
+      transactions: result.rows.map((row) => ({
+        ...row,
+        plan_name: OFFICIAL_PREMIUM_PLANS[row.plan_code]?.name || row.plan_code || '',
+      })),
+    });
+  } catch (err) {
+    console.error('GET /api/admin/transactions/saspay error:', err);
+    res.status(500).json({ error: 'Erreur chargement des paiements SasPay.' });
   }
 });

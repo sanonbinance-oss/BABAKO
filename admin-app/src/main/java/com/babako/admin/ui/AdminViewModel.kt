@@ -13,6 +13,7 @@ import com.babako.admin.data.AdminRepository
 import com.babako.admin.data.AdminReviewDto
 import com.babako.admin.data.AdminStatsDto
 import com.babako.admin.data.AdminSubscriptionRequestDto
+import com.babako.admin.data.SasPayTransactionDto
 import com.babako.admin.data.AdminUpdateInstallResult
 import com.babako.admin.data.AdminUpdateManager
 import com.babako.admin.data.AdminUserDto
@@ -72,6 +73,8 @@ data class AdminUiState(
     val announcements: List<AdminAnnouncementDto> = emptyList(),
     val subscriptionRequests: List<AdminSubscriptionRequestDto> = emptyList(),
     val pendingRequestsCount: Int = 0,
+    val sasPayTransactions: List<SasPayTransactionDto> = emptyList(),
+    val sasPayError: String? = null,
     val logs: List<AdminLogDto> = emptyList(),
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
@@ -108,6 +111,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             products = emptyList(),
                             subscriptionRequests = emptyList(),
                             pendingRequestsCount = 0,
+                            sasPayTransactions = emptyList(),
+                            sasPayError = null,
                             logs = emptyList(),
                             lastGeneratedCode = null,
                         )
@@ -343,6 +348,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val reviewsDeferred = async { repository.fetchReviews() }
             val announcementsDeferred = async { repository.fetchAnnouncements() }
             val subRequestsDeferred = async { repository.fetchSubscriptionRequests() }
+            val sasPayDeferred = async { repository.fetchSasPayTransactions() }
             val logsDeferred = async { repository.fetchLogs() }
 
             val statsRes = statsDeferred.await()
@@ -353,6 +359,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val announcementsRes = announcementsDeferred.await()
             val subRequestsRes = subRequestsDeferred.await()
             val logsRes = logsDeferred.await()
+            val sasPayRes = sasPayDeferred.await()
 
             val firstError = listOf(statsRes, codesRes, usersRes, productsRes, reviewsRes, announcementsRes, subRequestsRes, logsRes)
                 .firstOrNull { it.isFailure }
@@ -374,6 +381,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     subscriptionRequests = nextReqs,
                     pendingRequestsCount = nextPending,
                     logs = logsRes.getOrDefault(current.logs),
+                    sasPayTransactions = sasPayRes.getOrDefault(current.sasPayTransactions),
+                    sasPayError = sasPayRes.exceptionOrNull()?.message,
                     errorMessage = firstError,
                 )
             }

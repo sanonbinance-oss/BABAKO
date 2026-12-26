@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.ImageNotSupported
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.Refresh
@@ -129,6 +130,7 @@ private enum class AdminTab(val label: String) {
     CODES("Codes"),
     USERS("Vendeurs"),
     PRODUCTS("Produits"),
+    SASPAY("SasPay"),
 }
 
 @Composable
@@ -502,6 +504,7 @@ fun AdminMainScaffold(
                         AdminTab.CODES -> Icons.Rounded.VpnKey
                         AdminTab.USERS -> Icons.Rounded.People
                         AdminTab.PRODUCTS -> Icons.Rounded.Inventory2
+                        AdminTab.SASPAY -> Icons.Rounded.Payments
                     }
                     NavigationBarItem(
                         selected = idx == currentTabIndex,
@@ -564,6 +567,7 @@ fun AdminMainScaffold(
                     onDeleteUser = onDeleteUser,
                     onDeleteReview = onDeleteReview,
                 )
+                AdminTab.SASPAY -> SasPayTransactionsTabContent(state = state)
                 AdminTab.PRODUCTS -> ProductsTabContent(
                     state = state,
                     onToggleProduct = onToggleProduct,
