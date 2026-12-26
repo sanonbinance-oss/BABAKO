@@ -239,6 +239,20 @@ data class InitiatePaymentResponseDto(
     val purpose: String
 )
 
+data class SasPayCheckoutRequestDto(
+    @Json(name = "plan_code") val planCode: String
+)
+
+data class SasPayCheckoutResponseDto(
+    val reference: String,
+    @Json(name = "checkout_url") val checkoutUrl: String
+)
+
+data class SasPayStatusDto(
+    val reference: String,
+    val status: String // "pending" | "paid" | "failed" | "cancelled"
+)
+
 data class RfqOfferDto(
     val id: String,
     @Json(name = "rfq_id") val rfqId: String,
@@ -532,6 +546,15 @@ interface FasoGrosApiService {
 
     @POST("orders/{id}/dispute")
     suspend fun disputeOrder(@Path("id") id: String): OrderDto
+
+    @POST("payments/saspay/checkout")
+    suspend fun createSasPayCheckout(@Body body: SasPayCheckoutRequestDto): SasPayCheckoutResponseDto
+
+    @GET("payments/saspay/status/{reference}")
+    suspend fun getSasPayStatus(@Path("reference") reference: String): SasPayStatusDto
+
+    @POST("payments/saspay/cancel/{reference}")
+    suspend fun cancelSasPayPayment(@Path("reference") reference: String): SasPayStatusDto
 
     @POST("payments/initiate")
     suspend fun initiatePayment(@Body body: InitiatePaymentRequestDto): InitiatePaymentResponseDto

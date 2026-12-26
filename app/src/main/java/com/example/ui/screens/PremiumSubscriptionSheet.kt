@@ -343,6 +343,12 @@ fun PremiumSubscriptionScreen(
                 }
             }
 
+            SasPayCheckoutSection(
+                userId = user.id,
+                planCode = selectedPlan.code,
+                priceLabel = formatFcfa(selectedPlan.priceFcfa)
+            )
+
             // Step 2: Payment Method & Reference
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -355,7 +361,7 @@ fun PremiumSubscriptionScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "2. Moyen de paiement",
+                        text = "Ou envoyer une demande manuelle",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )

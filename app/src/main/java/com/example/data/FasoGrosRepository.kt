@@ -20,6 +20,8 @@ import com.example.data.local.ProductEntity
 import com.example.data.local.RfqOfferEntity
 import com.example.data.local.RfqRequestEntity
 import com.example.data.local.UserEntity
+import com.example.data.remote.SasPayCheckoutRequestDto
+import com.example.data.remote.SasPayCheckoutResponseDto
 import com.example.data.remote.AddToCartRequestDto
 import com.example.data.remote.AdminDisputeDto
 import com.example.data.remote.AdminProductModerationRequestDto
@@ -561,6 +563,29 @@ class FasoGrosRepository(
                     res.paymentReference,
                     "Commande enregistrée ! Contactez le fournisseur sur WhatsApp pour la livraison."
                 )
+            } catch (e: Exception) {
+                AppResult.Error(parseError(e))
+            }
+        }
+
+    suspend fun startSasPayCheckout(planCode: String): AppResult<SasPayCheckoutResponseDto> =
+        withContext(Dispatchers.IO) {
+            try {
+                initializeSession()
+                AppResult.Success(api.createSasPayCheckout(SasPayCheckoutRequestDto(planCode)), "")
+            } catch (e: Exception) {
+                AppResult.Error(parseError(e))
+            }
+        }
+
+    suspend fun sasPayStatus(reference: String, cancel: Boolean = false): AppResult<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                initializeSession()
+                val status = if (cancel) api.cancelSasPayPayment(reference).status else api.getSasPayStatus(reference).status
+                // Met à jour le badge Premium dès la confirmation
+                if (status == "paid") runCatching { dao.saveUser(api.getMe().toEntity()) }
+                AppResult.Success(status, "")
             } catch (e: Exception) {
                 AppResult.Error(parseError(e))
             }

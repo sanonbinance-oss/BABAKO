@@ -24,6 +24,8 @@ import {
 } from './middleware';
 import { adminRouter } from './routes/admin';
 import { paymentsRouter } from './routes/payments';
+import { saspayRouter } from './routes/saspay';
+import { OFFICIAL_PREMIUM_PLANS } from './plans';
 
 dotenv.config();
 
@@ -46,6 +48,9 @@ const FREE_LISTING_LIMITS: Record<string, number> = {
   wholesaler: 5,
 };
 const COMMISSION_RATE = 0.03;
+
+// Derrière le proxy Render : limiter par adresse réelle et non par celle du proxy
+app.set('trust proxy', 1);
 
 // Sécurité HTTP & Rate Limiting
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -385,6 +390,9 @@ async function ensureSchemaMigrations(): Promise<void> {
        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
      )`,
     `CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`,
+    `ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider VARCHAR(20) NOT NULL DEFAULT 'cinetpay'`,
+    `ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS plan_code VARCHAR(30)`,
+    `ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_session_id VARCHAR(120)`,
   ];
 
   for (const sql of statements) {
@@ -398,6 +406,7 @@ async function ensureSchemaMigrations(): Promise<void> {
 
 // Routes modulaires
 app.use('/api/admin', adminRouter);
+app.use('/api/payments/saspay', saspayRouter);
 app.use('/api/payments', paymentsRouter);
 
 // Health check
@@ -1843,13 +1852,6 @@ app.post('/api/subscriptions/redeem', requireAuth, async (req: AuthRequest, res:
 // ====================================================================
 // DEMANDES D'ABONNEMENT PREMIUM (Orange Money / Wave -> Validation Admin)
 // ====================================================================
-const OFFICIAL_PREMIUM_PLANS: Record<string, { code: string; name: string; amount_fcfa: number; duration_days: number }> = {
-  '1_month': { code: '1_month', name: '1 Mois (Découverte)', amount_fcfa: 1500, duration_days: 30 },
-  '3_months': { code: '3_months', name: '3 Mois (Populaire)', amount_fcfa: 4000, duration_days: 90 },
-  '6_months': { code: '6_months', name: '6 Mois (Grossiste)', amount_fcfa: 7500, duration_days: 180 },
-  '1_year': { code: '1_year', name: '1 An (VIP / Pro)', amount_fcfa: 12000, duration_days: 365 },
-};
-
 app.post('/api/subscriptions/request', requireAuth, async (req: AuthRequest, res: Response) => {
   const planCode = String(req.body?.plan_code || '').trim().toLowerCase();
   const plan = OFFICIAL_PREMIUM_PLANS[planCode];

@@ -344,3 +344,8 @@ CREATE TABLE IF NOT EXISTS admin_logs (
 CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC);
 
 
+
+-- Paiement SasPay (abonnements Premium)
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider VARCHAR(20) NOT NULL DEFAULT 'cinetpay';
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS plan_code VARCHAR(30);
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_session_id VARCHAR(120);
